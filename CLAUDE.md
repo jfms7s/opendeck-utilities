@@ -18,6 +18,7 @@ cargo test --locked
 node --test tests/*.test.mjs       # property-inspector helpers and the KWin layout script
 cargo clippy --target aarch64-apple-darwin --all-targets --locked -- -D warnings  # macOS code, type-checked from Linux
 cargo build --release --locked --target x86_64-unknown-linux-gnu && node build.mjs
+TMPDIR=~/.cache/mutation-tmp CARGO_BUILD_JOBS=2 cargo mutants -j 2   # mutation testing, ~37 min (README "Mutation testing")
 ```
 
 ## Rules

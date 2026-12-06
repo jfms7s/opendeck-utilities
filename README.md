@@ -330,6 +330,56 @@ version, so you can confirm which build the checklist ran against.
 Icon sources (SVG) live in `assets/icon-src/`; only the PNGs in `assets/icons/` are
 shipped in the plugin bundle.
 
+## Mutation testing
+
+[cargo-mutants](https://mutants.rs/) 27.1.0 checks that the tests fail when the code
+changes. The settings are in `.cargo/mutants.toml`.
+
+```bash
+cargo install --locked cargo-mutants@27.1.0
+mkdir -p ~/.cache/mutation-tmp
+TMPDIR=~/.cache/mutation-tmp CARGO_BUILD_JOBS=2 cargo mutants -j 2
+```
+
+- **Scope:** all of `src/` except:
+  - code Linux doesn't compile, since the runs happen on Linux: the CoreAudio backend
+    (`src/audio/coreaudio/backend.rs`), the "Linux only" `Unsupported` ports, and the
+    macOS and fallback versions of `parent_exe` and of the config-file watcher;
+  - test support that only builds under `cfg(all(test, target_os = "linux"))`: the
+    private bus (`src/test_bus.rs`), the D-Bus fakes and the `dbus_tests.rs` modules;
+  - `main` and `GlobalEvents::plugin_ready`, which no test can reach without a running
+    OpenDeck. The rest of `main.rs` stays in;
+  - for now, the `pactl` name guard (`is_safe_name`, `check`, `check_node`): its
+    mutants that let a name through make `unsafe_names_never_reach_pactl` run the
+    system's real `pactl`, and tests never touch the system's audio. A pure test still
+    pins `is_safe_name`. The exclusion goes once `PactlBackend` has a seam for that test.
+
+  Some exclusions in `.cargo/mutants.toml` are line numbers (cargo-mutants can't tell a
+  `cfg` block from the code around it): after editing `src/platform.rs` or
+  `src/opendeck_state.rs`, check them against `cargo mutants --list`.
+- **Baseline:** 82.3% on 2026-12-06 (1153 mutants: 697 caught, 10 timed out, 152
+  missed, 294 unviable and left out; about 37 minutes locally with `-j 2`). Score =
+  (caught + timeout) / (caught + timeout + missed).
+- **Threshold:** 77 (baseline floor minus 5), the `threshold` input in
+  `.github/workflows/mutation.yml`: the full run fails below it. Raise it as the score
+  improves; don't lower it to get a red run through.
+- **Report:** `mutants.out/` (`missed.txt` lists the survivors, `outcomes.json` the
+  counts, `log/` one log per mutant).
+- **CI:** `.github/workflows/mutation.yml` calls `opendeck-plugin-ci`'s reusable
+  `mutation.yml`. Every Monday at 04:07 UTC (and on demand with
+  `gh workflow run mutation.yml`) it runs every mutant and checks the threshold. That
+  job may take 180 minutes (`timeout-minutes`): the full run takes about 37 minutes
+  locally and roughly 2.5 times that on GitHub. On pull requests touching `src/`,
+  `Cargo.toml`, `Cargo.lock` or `.cargo/mutants.toml` it mutates only the changed lines
+  and only reports; it never blocks a merge and is not a required check. Both upload
+  `mutants.out/` as the `mutation-report` artifact (14 days).
+- **Equivalent mutants:** when a surviving mutant can't change behaviour, add an
+  `exclude_re` entry matching its name (as `cargo mutants --list` prints it) to
+  `.cargo/mutants.toml`, with a comment giving the reason. `exclude_re` is also used,
+  temporarily and with a reason, for mutants whose tests would reach the real system,
+  until the test gets a seam. Don't skip a mutant just because no test catches it; add
+  the test.
+
 ## Releasing
 
 1. Bump `version` in `Cargo.toml` and `Version` in `assets/manifest.json` together
