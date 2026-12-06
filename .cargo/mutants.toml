@@ -1,0 +1,36 @@
+# cargo-mutants settings (CI: opendeck-plugin-ci's reusable mutation.yml; README "Mutation testing").
+# A mutant gets 3x the unmutated test time before it counts as timed out.
+timeout_multiplier = 3.0
+exclude_globs = [
+  # The CoreAudio backend is macOS-only (cfg(target_os = "macos")): Linux,
+  # where the runs happen, never compiles it, so every mutant would "survive".
+  "src/audio/coreaudio/backend.rs",
+  # Test support compiled only under cfg(all(test, target_os = "linux")),
+  # which cargo-mutants doesn't read as test code: the private bus and the fakes.
+  "src/test_bus.rs",
+  "src/*/dbus_tests.rs",
+  "src/media/fake_player.rs",
+  "src/kwin/fake_kwin.rs",
+  "src/notifications/fake_server.rs",
+]
+exclude_re = [
+  # main only wires the actions together and calls openaction::run; plugin_ready
+  # is one openaction call. Neither is reachable without OpenDeck. The rest of
+  # main.rs stays mutated.
+  ": replace main -> ",
+  "GlobalEvents>::plugin_ready ",
+  # The "Linux only" ports for other platforms (cfg(not(target_os = "linux"))).
+  "Port for Unsupported>::",
+  # More code Linux doesn't compile. These are line numbers, so check them with
+  # `cargo mutants --list` whenever the file changes: parent_exe for macOS and
+  # other platforms, and the non-Linux fswatch modules (kqueue and polling).
+  '^src/platform\.rs:(61|71|80):',
+  '^src/opendeck_state\.rs:(394|514|515|516|517|545|555|564|568|569|577|593|603|617|621|632):',
+  # Temporary, not equivalent mutants: the pactl name guard (is_safe_name,
+  # check, check_node; 9 mutants). 6 of them let a name through, and
+  # audio::pactl::tests::unsafe_names_never_reach_pactl then runs the real
+  # `pactl` (PactlBackend has no command seam). Tests must not reach the
+  # system's audio. The pure test names_starting_with_dash_are_refused still
+  # pins is_safe_name. Remove this once PactlBackend has a seam for that test.
+  '^src/audio/pactl/mod\.rs:\d+:\d+: .*(is_safe_name|replace check(_node)? -> )',
+]
