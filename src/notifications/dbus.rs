@@ -174,29 +174,33 @@ impl DbusNotifications {
     async fn run(self: Arc<Self>) {
         loop {
             match self.changes().await {
-                Ok(changes) => {
-                    let mut changes = std::pin::pin!(changes);
-                    self.refresh().await;
-                    loop {
-                        tokio::select! {
-                            next = changes.next() => match next {
-                                Some(Change::Owner) => {
-                                    self.generation.fetch_add(1, Ordering::SeqCst);
-                                    self.refresh().await;
-                                }
-                                Some(Change::Property) => self.refresh().await,
-                                None => break,
-                            },
-                            () = tokio::time::sleep(SAFETY_POLL) => self.refresh().await,
-                        }
-                    }
-                }
+                Ok(changes) => self.follow(changes).await,
                 Err(e) => {
                     self.warn_once("can't watch the notification server", &e);
                     self.refresh().await;
                 }
             }
             tokio::time::sleep(SAFETY_POLL).await;
+        }
+    }
+
+    /// Re-reads at once, then on every change and on the poll timer, until
+    /// `changes` ends. A new owner is a new server: bump the generation.
+    async fn follow(&self, changes: impl Stream<Item = Change>) {
+        let mut changes = std::pin::pin!(changes);
+        self.refresh().await;
+        loop {
+            tokio::select! {
+                next = changes.next() => match next {
+                    Some(Change::Owner) => {
+                        self.generation.fetch_add(1, Ordering::SeqCst);
+                        self.refresh().await;
+                    }
+                    Some(Change::Property) => self.refresh().await,
+                    None => break,
+                },
+                () = tokio::time::sleep(SAFETY_POLL) => self.refresh().await,
+            }
         }
     }
 }

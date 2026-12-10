@@ -132,40 +132,46 @@ pub fn resolve(kind: TargetKind, name: &str, snap: &Snapshot) -> Resolved {
         TargetKind::App if name.is_empty() => Resolved::Unavailable {
             label: "pick an app".to_string(),
         },
-        TargetKind::AllInputs => {
-            let devices: Vec<Device> = snap
-                .sources
-                .iter()
-                .filter(|d| !is_monitor(&d.name))
-                .cloned()
-                .collect();
-            let default = devices
-                .iter()
-                .find(|d| d.name == snap.default_source)
-                .or_else(|| devices.first())
-                .cloned();
-            match default {
-                Some(default) => Resolved::Inputs { devices, default },
-                None => Resolved::Unavailable {
-                    label: "no inputs".to_string(),
-                },
-            }
+        TargetKind::AllInputs => all_inputs(snap),
+        TargetKind::App => app(name, snap),
+    }
+}
+
+/// Every non-monitor input, acting on the default one (or the first).
+fn all_inputs(snap: &Snapshot) -> Resolved {
+    let devices: Vec<Device> = snap
+        .sources
+        .iter()
+        .filter(|d| !is_monitor(&d.name))
+        .cloned()
+        .collect();
+    let default = devices
+        .iter()
+        .find(|d| d.name == snap.default_source)
+        .or_else(|| devices.first())
+        .cloned();
+    match default {
+        Some(default) => Resolved::Inputs { devices, default },
+        None => Resolved::Unavailable {
+            label: "no inputs".to_string(),
+        },
+    }
+}
+
+/// The streams of the app called `name`; none playing is `NotPlaying`.
+fn app(name: &str, snap: &Snapshot) -> Resolved {
+    let streams: Vec<Stream> = snap
+        .streams
+        .iter()
+        .filter(|s| app_matches(s, name))
+        .cloned()
+        .collect();
+    if streams.is_empty() {
+        Resolved::NotPlaying {
+            label: name.to_string(),
         }
-        TargetKind::App => {
-            let streams: Vec<Stream> = snap
-                .streams
-                .iter()
-                .filter(|s| app_matches(s, name))
-                .cloned()
-                .collect();
-            if streams.is_empty() {
-                Resolved::NotPlaying {
-                    label: name.to_string(),
-                }
-            } else {
-                Resolved::App { streams }
-            }
-        }
+    } else {
+        Resolved::App { streams }
     }
 }
 

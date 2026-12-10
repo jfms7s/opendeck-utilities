@@ -6,7 +6,7 @@
 
 use super::{MediaPort, Player, Players, Status};
 use async_trait::async_trait;
-use futures_util::{StreamExt, stream};
+use futures_util::{Stream, StreamExt, stream};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -238,7 +238,7 @@ impl MprisMedia {
 
     /// Yields on any player's property change and on any MPRIS name
     /// coming or going.
-    async fn changes(&self) -> zbus::Result<impl futures_util::Stream<Item = ()> + 'static> {
+    async fn changes(&self) -> zbus::Result<impl Stream<Item = ()> + 'static> {
         let conn = self.connection().await?;
         let conn = &conn;
         let rule = MatchRule::builder()
@@ -264,37 +264,7 @@ impl MprisMedia {
     async fn run(self: Arc<Self>) {
         loop {
             match self.changes().await {
-                Ok(changes) => {
-                    let mut changes = std::pin::pin!(changes);
-                    self.refresh().await;
-                    loop {
-                        let wait =
-                            if self.watching.load(Ordering::SeqCst) && self.anything_playing() {
-                                TICK
-                            } else {
-                                SAFETY_POLL
-                            };
-                        tokio::select! {
-                            next = changes.next() => match next {
-                                Some(()) => {
-                                    // Coalesce a burst into one re-read.
-                                    let quiet = tokio::time::sleep(COALESCE);
-                                    tokio::pin!(quiet);
-                                    loop {
-                                        tokio::select! {
-                                            () = &mut quiet => break,
-                                            more = changes.next() => if more.is_none() { break },
-                                        }
-                                    }
-                                    self.refresh().await;
-                                }
-                                None => break,
-                            },
-                            () = self.wake.notified() => self.refresh().await,
-                            () = tokio::time::sleep(wait) => self.refresh().await,
-                        }
-                    }
-                }
+                Ok(changes) => self.follow(changes).await,
                 Err(e) => {
                     self.warn_once("can't watch MPRIS players", &e);
                     self.refresh().await;
@@ -304,6 +274,35 @@ impl MprisMedia {
             // gone, so reconnect on the next try.
             self.forget_connection().await;
             tokio::time::sleep(SAFETY_POLL).await;
+        }
+    }
+
+    /// Re-reads at once, then after every burst of changes, on a wake and
+    /// on the poll timer, until `changes` ends.
+    async fn follow(&self, changes: impl Stream<Item = ()>) {
+        let mut changes = std::pin::pin!(changes);
+        self.refresh().await;
+        loop {
+            tokio::select! {
+                next = changes.next() => {
+                    if next.is_none() {
+                        break;
+                    }
+                    coalesce(&mut changes).await;
+                    self.refresh().await;
+                }
+                () = self.wake.notified() => self.refresh().await,
+                () = tokio::time::sleep(self.poll_interval()) => self.refresh().await,
+            }
+        }
+    }
+
+    /// `TICK` while a dial watches a playing player, else `SAFETY_POLL`.
+    fn poll_interval(&self) -> Duration {
+        if self.watching.load(Ordering::SeqCst) && self.anything_playing() {
+            TICK
+        } else {
+            SAFETY_POLL
         }
     }
 
@@ -330,6 +329,19 @@ impl MprisMedia {
         let result = f(self.player(bus).await?).await.map_err(|e| e.to_string());
         self.refresh().await;
         result
+    }
+}
+
+/// Swallows the rest of a burst: returns once `changes` has been quiet for
+/// `COALESCE`, or has ended.
+async fn coalesce(changes: &mut (impl Stream<Item = ()> + Unpin)) {
+    let quiet = tokio::time::sleep(COALESCE);
+    tokio::pin!(quiet);
+    loop {
+        tokio::select! {
+            () = &mut quiet => break,
+            more = changes.next() => if more.is_none() { break },
+        }
     }
 }
 
