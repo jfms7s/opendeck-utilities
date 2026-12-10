@@ -73,17 +73,10 @@ mod tests {
 
     #[test]
     fn feedback_keys_match_the_shipped_layout() {
-        let layout: Value =
-            serde_json::from_str(include_str!("../../assets/layouts/level.json")).unwrap();
-        let keys: Vec<&str> = layout["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|i| i["key"].as_str().unwrap())
-            .collect();
-        for k in strip_feedback(&view()).as_object().unwrap().keys() {
-            assert!(keys.contains(&k.as_str()), "layout has no item keyed {k}");
-        }
+        crate::render::assert_keys_in_layout(
+            &strip_feedback(&view()),
+            include_str!("../../assets/layouts/level.json"),
+        );
     }
 
     #[test]

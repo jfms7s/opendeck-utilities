@@ -91,19 +91,7 @@ pub fn key_view(active: Option<&str>, target: &str) -> ProfileView {
 }
 
 pub fn dial_view(active: Option<&str>, highlighted: Option<&str>) -> ProfileView {
-    let shown = highlighted.or(active).unwrap_or("—");
-    let is_active = active == Some(shown);
-    ProfileView {
-        active: active.map(str::to_string),
-        shown: shown.to_string(),
-        is_active,
-        hint: if is_active {
-            "active"
-        } else {
-            "press to switch"
-        }
-        .to_string(),
-    }
+    ProfileView::dial(active, highlighted.or(active).unwrap_or("—"))
 }
 
 #[cfg(test)]

@@ -33,14 +33,6 @@ mod tests {
 
     #[test]
     fn feedback_keys_match_the_shipped_layout() {
-        let layout: Value =
-            serde_json::from_str(include_str!("../../assets/layouts/now-playing.json")).unwrap();
-        let keys: Vec<&str> = layout["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|i| i["key"].as_str().unwrap())
-            .collect();
         let view = NowPlayingView {
             title: "t".into(),
             artist: "a".into(),
@@ -48,9 +40,10 @@ mod tests {
             playing: true,
         };
         let feedback = strip_feedback(&view);
-        for k in feedback.as_object().unwrap().keys() {
-            assert!(keys.contains(&k.as_str()), "layout has no item keyed {k}");
-        }
+        crate::render::assert_keys_in_layout(
+            &feedback,
+            include_str!("../../assets/layouts/now-playing.json"),
+        );
         assert_eq!(feedback["bar"]["value"], 100.0);
     }
 }

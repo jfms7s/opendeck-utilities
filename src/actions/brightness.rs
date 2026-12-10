@@ -622,6 +622,15 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 
+    /// Key `k` with the default settings, shown and pressed; returns once
+    /// the request is done.
+    async fn press_key(r: &Rig) {
+        let c = Control::key("k");
+        r.action.appear(&c).await;
+        r.action.key(&c, &BrightnessSettings::default()).await;
+        idle().await;
+    }
+
     #[test]
     fn steps_add_up_and_a_target_wins() {
         assert_eq!(merge(Ask::Step(5), Ask::Step(-15)), Ask::Step(-10));
@@ -685,10 +694,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_ignored_request_alerts_the_key() {
         let r = rig(Some(50), false);
-        let c = Control::key("k");
-        r.action.appear(&c).await;
-        r.action.key(&c, &BrightnessSettings::default()).await;
-        idle().await;
+        press_key(&r).await;
         assert_eq!(r.host.sent().len(), 1);
         assert_eq!(r.ui.alerts(), 1);
     }
@@ -715,10 +721,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_request_that_cannot_change_anything_is_not_confirmed() {
         let r = rig(Some(100), false);
-        let c = Control::key("k");
-        r.action.appear(&c).await;
-        r.action.key(&c, &BrightnessSettings::default()).await;
-        idle().await;
+        press_key(&r).await;
         assert_eq!(r.host.sent().len(), 1);
         assert_eq!(r.ui.alerts(), 0);
     }
@@ -727,10 +730,7 @@ mod tests {
     async fn a_failed_send_alerts() {
         let r = rig(Some(50), true);
         r.host.fail.store(true, std::sync::atomic::Ordering::SeqCst);
-        let c = Control::key("k");
-        r.action.appear(&c).await;
-        r.action.key(&c, &BrightnessSettings::default()).await;
-        idle().await;
+        press_key(&r).await;
         assert_eq!(r.ui.alerts(), 1);
     }
 
