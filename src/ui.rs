@@ -12,6 +12,7 @@ use crate::render::media::{self, NowPlayingView};
 use crate::render::profile::{self, ProfileView};
 use async_trait::async_trait;
 use dashmap::DashMap;
+use openaction::{Instance, OpenActionResult};
 use serde_json::Value;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -60,34 +61,52 @@ pub struct OpenDeckUi {
 impl OpenDeckUi {
     async fn show(&self, control: &Control, frame: Frame) {
         let digest = frame.digest();
-        let first = match self.last.get(&control.id) {
-            Some(d) if *d == digest => return,
-            Some(_) => false,
-            None => true,
+        let Some(first) = self.is_new(&control.id, digest) else {
+            return;
         };
         let Some(instance) = openaction::get_instance(control.id.clone()).await else {
             return;
         };
-        let result = match frame {
-            Frame::Image(image) => {
-                // Text is baked into the image; clear the native title once
-                // per appearance so OpenDeck doesn't paint a second copy.
-                if first && let Err(e) = instance.set_title(Some(String::new()), None).await {
-                    log::warn!("set_title failed: {e}");
-                }
-                instance.set_image(Some(image), None).await
-            }
-            Frame::Feedback(payload) => instance.set_feedback(&payload).await,
-        };
+        let result = send(&instance, frame, first).await;
+        self.record(&control.id, digest, result);
+    }
+
+    /// `None` when `id` already shows the frame with `digest`; otherwise
+    /// whether it is the instance's first frame since it (re)appeared.
+    fn is_new(&self, id: &str, digest: u64) -> Option<bool> {
+        match self.last.get(id) {
+            Some(d) if *d == digest => None,
+            Some(_) => Some(false),
+            None => Some(true),
+        }
+    }
+
+    /// Remembers a frame that was sent. After a failure nothing is
+    /// remembered, so the next frame is sent whatever it is.
+    fn record(&self, id: &str, digest: u64, result: Result<(), impl std::fmt::Display>) {
         match result {
             Ok(()) => {
-                self.last.insert(control.id.clone(), digest);
+                self.last.insert(id.to_string(), digest);
             }
             Err(e) => {
-                log::warn!("render failed for {}: {e}", control.id);
-                self.last.remove(&control.id);
+                log::warn!("render failed for {id}: {e}");
+                self.last.remove(id);
             }
         }
+    }
+}
+
+async fn send(instance: &Instance, frame: Frame, first: bool) -> OpenActionResult<()> {
+    match frame {
+        Frame::Image(image) => {
+            // Text is baked into the image; clear the native title once
+            // per appearance so OpenDeck doesn't paint a second copy.
+            if first && let Err(e) = instance.set_title(Some(String::new()), None).await {
+                log::warn!("set_title failed: {e}");
+            }
+            instance.set_image(Some(image), None).await
+        }
+        Frame::Feedback(payload) => instance.set_feedback(&payload).await,
     }
 }
 
@@ -227,5 +246,32 @@ mod tests {
         let c = Frame::Feedback(serde_json::json!({"value": "50%"}));
         assert_eq!(a.digest(), b.digest());
         assert_ne!(a.digest(), c.digest());
+    }
+
+    #[test]
+    fn a_frame_is_new_unless_the_instance_already_shows_it() {
+        let ui = OpenDeckUi::default();
+        assert_eq!(ui.is_new("k", 1), Some(true), "first frame");
+        ui.record("k", 1, Ok::<(), String>(()));
+        assert_eq!(ui.is_new("k", 1), None, "same frame again");
+        assert_eq!(ui.is_new("k", 2), Some(false), "a different frame");
+        assert_eq!(ui.is_new("other", 1), Some(true), "per instance");
+    }
+
+    #[test]
+    fn a_failed_send_is_retried_whatever_the_next_frame() {
+        let ui = OpenDeckUi::default();
+        ui.record("k", 1, Ok::<(), String>(()));
+        ui.record("k", 2, Err("socket closed"));
+        assert_eq!(ui.is_new("k", 1), Some(true));
+        assert_eq!(ui.is_new("k", 2), Some(true));
+    }
+
+    #[test]
+    fn a_forgotten_instance_gets_its_next_frame_as_a_first_one() {
+        let ui = OpenDeckUi::default();
+        ui.record("k", 1, Ok::<(), String>(()));
+        ui.forget("k");
+        assert_eq!(ui.is_new("k", 1), Some(true));
     }
 }

@@ -221,6 +221,19 @@ mod tests {
     use serde_json::json;
     use std::sync::atomic::AtomicBool;
 
+    /// A dispatcher settling for 100 ms, on a host that ignores every
+    /// request and a state that already shows it done.
+    fn settling_dispatcher() -> (Arc<FakeHost>, Dispatcher<u8>) {
+        let host = FakeHost::ignoring();
+        let d = dispatcher(
+            host.clone(),
+            Arc::new(FakeUi::default()),
+            Arc::new(AtomicBool::new(true)),
+            Duration::from_millis(100),
+        );
+        (host, d)
+    }
+
     fn dispatcher(
         host: Arc<FakeHost>,
         ui: Arc<FakeUi>,
@@ -287,14 +300,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_burst_settles_into_one_send_of_the_latest() {
-        let host = FakeHost::ignoring();
-        let ui = Arc::new(FakeUi::default());
-        let d = dispatcher(
-            host.clone(),
-            ui,
-            Arc::new(AtomicBool::new(true)),
-            Duration::from_millis(100),
-        );
+        let (host, d) = settling_dispatcher();
         for v in [1, 2, 3] {
             d.submit("k", "i1", v);
             tokio::time::sleep(Duration::from_millis(30)).await;
@@ -374,14 +380,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn keys_are_independent() {
-        let host = FakeHost::ignoring();
-        let ui = Arc::new(FakeUi::default());
-        let d = dispatcher(
-            host.clone(),
-            ui,
-            Arc::new(AtomicBool::new(true)),
-            Duration::from_millis(100),
-        );
+        let (host, d) = settling_dispatcher();
         d.submit("a", "i1", 1);
         d.submit("b", "i2", 2);
         idle().await;

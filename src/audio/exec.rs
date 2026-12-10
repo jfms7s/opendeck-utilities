@@ -47,11 +47,7 @@ async fn execute_on_device(
     match op {
         Operation::None => Ok(()),
         Operation::ToggleMute => backend.set_mute(node, Mute::Toggle).await,
-        Operation::SetMute(m) => {
-            backend
-                .set_mute(node, if *m { Mute::On } else { Mute::Off })
-                .await
-        }
+        Operation::SetMute(m) => backend.set_mute(node, Mute::from(*m)).await,
         Operation::AdjustVolume(delta) => {
             backend
                 .set_volume(node, adjust_volume(volume, *delta, max))
@@ -60,19 +56,40 @@ async fn execute_on_device(
         Operation::SetVolume(v) => backend.set_volume(node, (*v).min(max)).await,
         Operation::CycleDevice(dir) => {
             let current = snap.default_name(kind);
-            let list = cycle_candidates(snap.devices(kind), &settings.cycle_devices);
-            match step_in(&list, current, i64::from(*dir)) {
-                Some(next) if next != current => backend.set_default(kind, &next).await,
-                Some(_) => Ok(()),
-                None => Err(BackendError::NoTarget),
+            match next_device(snap.devices(kind), current, *dir, settings)? {
+                Some(next) => backend.set_default(kind, &next).await,
+                None => Ok(()),
             }
         }
         Operation::SetDefaultDevice(name) => {
-            if !snap.devices(kind).iter().any(|d| &d.name == name) {
-                return Err(BackendError::NoTarget);
-            }
+            require_device(snap.devices(kind), name)?;
             backend.set_default(kind, name).await
         }
+    }
+}
+
+/// The device `dir` steps away from `current` among the cycle candidates:
+/// `None` when that is `current` itself, `NoTarget` when there are none.
+fn next_device(
+    devices: &[Device],
+    current: &str,
+    dir: i32,
+    settings: &AudioSettings,
+) -> Result<Option<String>, BackendError> {
+    let list = cycle_candidates(devices, &settings.cycle_devices);
+    match step_in(&list, current, i64::from(dir)) {
+        Some(next) if next != current => Ok(Some(next)),
+        Some(_) => Ok(None),
+        None => Err(BackendError::NoTarget),
+    }
+}
+
+/// Only a device present in the snapshot may be named to the backend.
+fn require_device(devices: &[Device], name: &str) -> Result<(), BackendError> {
+    if devices.iter().any(|d| d.name == name) {
+        Ok(())
+    } else {
+        Err(BackendError::NoTarget)
     }
 }
 
@@ -102,17 +119,13 @@ async fn execute_on_app(
                 .sink_by_index(first.sink)
                 .map(|d| d.name.as_str())
                 .unwrap_or_default();
-            let list = cycle_candidates(&snap.sinks, &settings.cycle_devices);
-            match step_in(&list, current, i64::from(*dir)) {
-                Some(next) if next != current => move_all(backend, streams, &next).await,
-                Some(_) => Ok(()),
-                None => Err(BackendError::NoTarget),
+            match next_device(&snap.sinks, current, *dir, settings)? {
+                Some(next) => move_all(backend, streams, &next).await,
+                None => Ok(()),
             }
         }
         Operation::SetDefaultDevice(name) => {
-            if !snap.sinks.iter().any(|d| &d.name == name) {
-                return Err(BackendError::NoTarget);
-            }
+            require_device(&snap.sinks, name)?;
             move_all(backend, streams, name).await
         }
     }
@@ -252,7 +265,7 @@ async fn set_all_mute(
     streams: &[Stream],
     muted: bool,
 ) -> Result<(), BackendError> {
-    let mute = if muted { Mute::On } else { Mute::Off };
+    let mute = Mute::from(muted);
     for s in streams {
         backend.set_mute(&Node::SinkInput(s.index), mute).await?;
     }
@@ -266,7 +279,7 @@ async fn set_devices_mute(
     devices: &[Device],
     muted: bool,
 ) -> Result<(), BackendError> {
-    let mute = if muted { Mute::On } else { Mute::Off };
+    let mute = Mute::from(muted);
     for d in devices {
         backend
             .set_mute(&Node::Source(d.name.clone()), mute)

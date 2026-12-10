@@ -121,51 +121,69 @@ pub fn resolve(kind: TargetKind, name: &str, snap: &Snapshot) -> Resolved {
             snap,
             "Default input",
         ),
-        TargetKind::Output | TargetKind::Input if name.is_empty() => Resolved::Unavailable {
+        TargetKind::Output => named_device(DeviceKind::Output, name, snap),
+        TargetKind::Input => named_device(DeviceKind::Input, name, snap),
+        TargetKind::AllInputs => all_inputs(snap),
+        TargetKind::App => app(name, snap),
+    }
+}
+
+/// The device the user picked, by name.
+fn named_device(kind: DeviceKind, name: &str, snap: &Snapshot) -> Resolved {
+    if name.is_empty() {
+        return Resolved::Unavailable {
             label: "pick a device".to_string(),
+        };
+    }
+    by_name(kind, name, snap, name)
+}
+
+/// Every non-monitor input, acting on the default one (or the first).
+fn all_inputs(snap: &Snapshot) -> Resolved {
+    let devices: Vec<Device> = snap
+        .sources
+        .iter()
+        .filter(|d| !is_monitor(&d.name))
+        .cloned()
+        .collect();
+    let default = devices
+        .iter()
+        .find(|d| d.name == snap.default_source)
+        .or_else(|| devices.first())
+        .cloned();
+    match default {
+        Some(default) => Resolved::Inputs { devices, default },
+        None => Resolved::Unavailable {
+            label: "no inputs".to_string(),
         },
-        TargetKind::Output => by_name(DeviceKind::Output, name, snap, name),
-        TargetKind::Input => by_name(DeviceKind::Input, name, snap, name),
-        TargetKind::App if !snap.caps.per_app => Resolved::Unavailable {
+    }
+}
+
+/// The streams of the app called `name` (none playing is `NotPlaying`),
+/// where the backend has per-app audio.
+fn app(name: &str, snap: &Snapshot) -> Resolved {
+    if !snap.caps.per_app {
+        return Resolved::Unavailable {
             label: snap.caps.unsupported_label.to_string(),
-        },
-        TargetKind::App if name.is_empty() => Resolved::Unavailable {
+        };
+    }
+    if name.is_empty() {
+        return Resolved::Unavailable {
             label: "pick an app".to_string(),
-        },
-        TargetKind::AllInputs => {
-            let devices: Vec<Device> = snap
-                .sources
-                .iter()
-                .filter(|d| !is_monitor(&d.name))
-                .cloned()
-                .collect();
-            let default = devices
-                .iter()
-                .find(|d| d.name == snap.default_source)
-                .or_else(|| devices.first())
-                .cloned();
-            match default {
-                Some(default) => Resolved::Inputs { devices, default },
-                None => Resolved::Unavailable {
-                    label: "no inputs".to_string(),
-                },
-            }
+        };
+    }
+    let streams: Vec<Stream> = snap
+        .streams
+        .iter()
+        .filter(|s| app_matches(s, name))
+        .cloned()
+        .collect();
+    if streams.is_empty() {
+        Resolved::NotPlaying {
+            label: name.to_string(),
         }
-        TargetKind::App => {
-            let streams: Vec<Stream> = snap
-                .streams
-                .iter()
-                .filter(|s| app_matches(s, name))
-                .cloned()
-                .collect();
-            if streams.is_empty() {
-                Resolved::NotPlaying {
-                    label: name.to_string(),
-                }
-            } else {
-                Resolved::App { streams }
-            }
-        }
+    } else {
+        Resolved::App { streams }
     }
 }
 

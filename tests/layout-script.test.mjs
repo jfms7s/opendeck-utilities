@@ -75,19 +75,26 @@ class FakeTile {
 			this.geom = { x: r.x, y: r.y, width: r.width, height: r.height };
 			return;
 		}
-		const i = parent.tiles.indexOf(this);
-		const before = parent.tiles[i - 1];
-		const after = parent.tiles[i + 1];
-		const g = this.geom;
-		const left = before ? r.x : g.x;
-		const right = after ? r.x + r.width : g.x + g.width;
-		const tooNarrow = (tile, width) => width <= tile.minWidth;
-		if (tooNarrow(this, right - left)) return;
-		if (before && tooNarrow(before, left - before.geom.x)) return;
-		if (after && tooNarrow(after, after.geom.x + after.geom.width - right)) return;
-		if (before) before.geom = { ...before.geom, width: left - before.geom.x };
-		if (after) after.geom = { ...after.geom, x: right, width: after.geom.x + after.geom.width - right };
-		this.geom = { x: left, y: parent.geom.y, width: right - left, height: parent.geom.height };
+		this.moveColumnEdges(r);
+	}
+
+	/**
+	 * A column write: the column and its neighbours take the new shared edges,
+	 * or nothing moves when one of them would end up at or below its minWidth.
+	 */
+	moveColumnEdges(r) {
+		const row = this.parent;
+		const i = row.tiles.indexOf(this);
+		const before = row.tiles[i - 1];
+		const after = row.tiles[i + 1];
+		const left = before ? r.x : this.geom.x;
+		const right = after ? r.x + r.width : rightEdge(this);
+		const spans = [[this, left, right]];
+		if (before) spans.push([before, before.geom.x, left]);
+		if (after) spans.push([after, right, rightEdge(after)]);
+		if (spans.some(([tile, from, to]) => to - from <= tile.minWidth)) return;
+		for (const [tile, from, to] of spans) tile.geom = { ...tile.geom, x: from, width: to - from };
+		this.geom = { ...this.geom, y: row.geom.y, height: row.geom.height };
 	}
 
 	split(direction) {
@@ -118,16 +125,20 @@ class FakeTile {
 		parent.tiles.splice(i, 1);
 		const neighbour = parent.tiles[i - 1] ?? parent.tiles[i] ?? parent;
 		if (neighbour !== parent && parent.layoutDirection === HORIZONTAL) {
-			if (neighbour === parent.tiles[i - 1]) neighbour.geom.width += this.geom.width;
-			else neighbour.geom = { ...neighbour.geom, x: this.geom.x, width: neighbour.geom.width + this.geom.width };
+			neighbour.absorb(this, neighbour === parent.tiles[i - 1]);
 		}
-		let home = neighbour;
-		while (home.tiles.length > 0) home = home.tiles[0];
+		const home = firstLeaf(neighbour);
 		for (const w of windowsUnder(this)) {
 			if (this.strands) untile(w);
 			else home.take(w);
 		}
 		this.parent = null;
+	}
+
+	/** Takes over the width of the removed column `gone`, which was on its right when `onLeft`. */
+	absorb(gone, onLeft) {
+		if (onLeft) this.geom.width += gone.geom.width;
+		else this.geom = { ...this.geom, x: gone.geom.x, width: this.geom.width + gone.geom.width };
 	}
 
 	manage(window) {
@@ -150,6 +161,16 @@ let manageCalls = [];
 function untile(window) {
 	if (window.tile) window.tile.windows = window.tile.windows.filter((w) => w !== window);
 	window.tile = null;
+}
+
+function rightEdge(tile) {
+	return tile.geom.x + tile.geom.width;
+}
+
+function firstLeaf(tile) {
+	let leaf = tile;
+	while (leaf.tiles.length > 0) leaf = leaf.tiles[0];
+	return leaf;
 }
 
 function windowsUnder(tile) {

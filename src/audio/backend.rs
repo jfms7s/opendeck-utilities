@@ -21,6 +21,13 @@ pub enum Mute {
     Toggle,
 }
 
+impl From<bool> for Mute {
+    /// An explicit state: `true` mutes, `false` unmutes.
+    fn from(muted: bool) -> Self {
+        if muted { Mute::On } else { Mute::Off }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum BackendError {
     /// The backend's tool (named) is missing.

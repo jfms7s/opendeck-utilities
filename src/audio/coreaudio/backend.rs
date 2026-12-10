@@ -679,51 +679,16 @@ impl AudioBackend for CoreAudioBackend {
             let mut previous: Option<Snapshot> = None;
             let mut seen = listener.counts();
             loop {
-                let read_state = state.clone();
-                let pass = blocking(move || {
-                    let synced = if system_ok {
-                        listen_devices(listener)
-                    } else {
-                        Ok(())
-                    };
-                    Ok((synced, read_snapshot(&read_state)))
-                })
-                .await;
-                let (synced, now) = match pass {
-                    Ok((synced, now)) => (synced, now.ok()),
-                    Err(e) => (Err(e), None),
-                };
+                let (synced, now) = sync_and_read(listener, state.clone(), system_ok).await;
                 let changed = matches!((&previous, &now), (Some(p), Some(n)) if p != n);
                 // Bump only for a state nobody has read yet.
                 let unread = now.as_ref().is_some_and(|now| state.record(now.clone()));
                 if now.is_some() {
                     previous = now;
                 }
-                let mut counts = listener.counts();
-                if changed && counts == seen {
-                    // The callback may still be on its way.
-                    tokio::time::sleep(GRACE).await;
-                    counts = listener.counts();
-                }
-                let heard = counts.0 != seen.0;
-                let missed = changed && counts == seen;
-                seen = counts;
+                let (heard, missed) = listener_news(listener, &mut seen, changed).await;
                 let registered = system_ok && synced.is_ok();
-                match health.pass(registered, heard, missed) {
-                    Some(hal::Degraded::Registration) => {
-                        let reason = match (&system, &synced) {
-                            (Err(e), _) | (_, Err(e)) => e.to_string(),
-                            _ => String::new(),
-                        };
-                        log::warn!(
-                            "CoreAudio listeners unavailable ({reason}); re-reading the HAL every {POLL:?}"
-                        );
-                    }
-                    Some(hal::Degraded::Silent) => log::warn!(
-                        "CoreAudio changed without a listener callback; re-reading the HAL every {POLL:?}"
-                    ),
-                    None => {}
-                }
+                warn_degraded(health.pass(registered, heard, missed), &system, &synced);
                 if unread {
                     bump(&tx);
                 }
@@ -734,6 +699,74 @@ impl AudioBackend for CoreAudioBackend {
                 }
             }
         });
+    }
+}
+
+/// One pass of the `subscribe` loop, on a blocking thread: gives new or
+/// changed devices their listeners (only once the system listener is in
+/// place), then reads the HAL. The registration result, and the snapshot
+/// unless the read failed.
+async fn sync_and_read(
+    listener: &'static Listener,
+    state: Arc<Seen>,
+    system_ok: bool,
+) -> (Result<(), BackendError>, Option<Snapshot>) {
+    let pass = blocking(move || {
+        let synced = if system_ok {
+            listen_devices(listener)
+        } else {
+            Ok(())
+        };
+        Ok((synced, read_snapshot(&state)))
+    })
+    .await;
+    match pass {
+        Ok((synced, now)) => (synced, now.ok()),
+        Err(e) => (Err(e), None),
+    }
+}
+
+/// Whether a callback arrived since `seen` (then moved to the current
+/// counts), and whether a `changed` read was missed by every listener. A
+/// change with no callback yet waits `GRACE`: the callback may still be on
+/// its way.
+async fn listener_news(
+    listener: &'static Listener,
+    seen: &mut (u64, u64),
+    changed: bool,
+) -> (bool, bool) {
+    let mut counts = listener.counts();
+    if changed && counts == *seen {
+        tokio::time::sleep(GRACE).await;
+        counts = listener.counts();
+    }
+    let heard = counts.0 != seen.0;
+    let missed = changed && counts == *seen;
+    *seen = counts;
+    (heard, missed)
+}
+
+/// Logs why `subscribe` fell back to `POLL` (`ListenHealth::pass` reports
+/// each fallback once).
+fn warn_degraded(
+    degraded: Option<hal::Degraded>,
+    system: &Result<(), BackendError>,
+    synced: &Result<(), BackendError>,
+) {
+    match degraded {
+        Some(hal::Degraded::Registration) => {
+            let reason = match (system, synced) {
+                (Err(e), _) | (_, Err(e)) => e.to_string(),
+                _ => String::new(),
+            };
+            log::warn!(
+                "CoreAudio listeners unavailable ({reason}); re-reading the HAL every {POLL:?}"
+            );
+        }
+        Some(hal::Degraded::Silent) => log::warn!(
+            "CoreAudio changed without a listener callback; re-reading the HAL every {POLL:?}"
+        ),
+        None => {}
     }
 }
 

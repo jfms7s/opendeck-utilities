@@ -96,26 +96,31 @@ pub fn view(players: &Players, followed: Option<&Player>) -> NowPlayingView {
         (Players::Unsupported, _) => message("Media", "Linux only"),
         (Players::Unknown, _) => message("Media", "unavailable"),
         (Players::Listed(_), None) => message("Nothing playing", ""),
-        (Players::Listed(_), Some(p)) => {
-            let artist = p.artists.join(", ");
-            let artist = match p.status {
-                Status::Playing => artist,
-                Status::Paused if artist.is_empty() => "paused".to_string(),
-                Status::Paused => format!("paused · {artist}"),
-                Status::Stopped if artist.is_empty() => "stopped".to_string(),
-                Status::Stopped => format!("stopped · {artist}"),
-            };
-            NowPlayingView {
-                title: if p.title.is_empty() {
-                    short_name(&p.bus).to_string()
-                } else {
-                    p.title.clone()
-                },
-                artist,
-                progress: progress(p),
-                playing: p.status == Status::Playing,
-            }
-        }
+        (Players::Listed(_), Some(p)) => NowPlayingView {
+            title: if p.title.is_empty() {
+                short_name(&p.bus).to_string()
+            } else {
+                p.title.clone()
+            },
+            artist: artist_line(p),
+            progress: progress(p),
+            playing: p.status == Status::Playing,
+        },
+    }
+}
+
+/// The artists, prefixed with the state when the player is not playing.
+fn artist_line(p: &Player) -> String {
+    let artist = p.artists.join(", ");
+    let state = match p.status {
+        Status::Playing => return artist,
+        Status::Paused => "paused",
+        Status::Stopped => "stopped",
+    };
+    if artist.is_empty() {
+        state.to_string()
+    } else {
+        format!("{state} · {artist}")
     }
 }
 

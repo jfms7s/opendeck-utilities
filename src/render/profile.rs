@@ -11,6 +11,24 @@ pub struct ProfileView {
     pub hint: String,
 }
 
+impl ProfileView {
+    /// A dial showing `shown`, with `active` the profile OpenDeck is on.
+    pub fn dial(active: Option<&str>, shown: &str) -> Self {
+        let is_active = active == Some(shown);
+        ProfileView {
+            active: active.map(str::to_string),
+            shown: shown.to_string(),
+            is_active,
+            hint: if is_active {
+                "active"
+            } else {
+                "press to switch"
+            }
+            .to_string(),
+        }
+    }
+}
+
 pub const ACTIVE_COLOR: &str = "#22c55e";
 
 pub fn strip_feedback(view: &ProfileView) -> Value {
@@ -46,46 +64,20 @@ pub fn tile_image(view: &ProfileView) -> String {
 mod tests {
     use super::*;
 
-    fn key_view(active: Option<&str>, shown: &str) -> ProfileView {
-        let is_active = active == Some(shown);
-        ProfileView {
-            active: active.map(str::to_string),
-            shown: shown.to_string(),
-            is_active,
-            hint: if is_active {
-                "active"
-            } else {
-                "press to switch"
-            }
-            .to_string(),
-        }
-    }
-
     #[test]
     fn feedback_keys_match_the_shipped_layout() {
-        let layout: Value =
-            serde_json::from_str(include_str!("../../assets/layouts/profile.json")).unwrap();
-        let keys: Vec<&str> = layout["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|i| i["key"].as_str().unwrap())
-            .collect();
-        for k in strip_feedback(&key_view(Some("a"), "b"))
-            .as_object()
-            .unwrap()
-            .keys()
-        {
-            assert!(keys.contains(&k.as_str()), "layout has no item keyed {k}");
-        }
+        crate::render::assert_keys_in_layout(
+            &strip_feedback(&ProfileView::dial(Some("a"), "b")),
+            include_str!("../../assets/layouts/profile.json"),
+        );
     }
 
     #[test]
     fn active_tile_has_a_border_and_name_is_escaped() {
-        let svg = tile::decode(&tile_image(&key_view(Some("<a>"), "<a>")));
+        let svg = tile::decode(&tile_image(&ProfileView::dial(Some("<a>"), "<a>")));
         assert!(svg.contains(ACTIVE_COLOR));
         assert!(svg.contains("&lt;a&gt;"));
-        let svg = tile::decode(&tile_image(&key_view(Some("x"), "y")));
+        let svg = tile::decode(&tile_image(&ProfileView::dial(Some("x"), "y")));
         assert!(!svg.contains(ACTIVE_COLOR));
     }
 }

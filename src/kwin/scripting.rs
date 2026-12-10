@@ -210,18 +210,7 @@ impl KwinPort for KwinScripting {
 
         // Whatever fails, a loaded script is unloaded and the file removed;
         // the first failure leads the message.
-        let mut errors = Vec::new();
-        match load(&scripting, &path, &name).await {
-            Ok(id) => {
-                if let Err(e) = run(connection, id).await {
-                    errors.push(e);
-                }
-                if let Err(e) = unload(&scripting, &name).await {
-                    errors.push(e);
-                }
-            }
-            Err(e) => errors.push(e),
-        }
+        let mut errors = load_run_unload(connection, &scripting, &path, &name).await;
         if let Err(e) = std::fs::remove_file(&path) {
             errors.push(format!("KWin: can't remove {}: {e}", path.display()));
         }
@@ -231,6 +220,26 @@ impl KwinPort for KwinScripting {
             Err(errors.join("; "))
         }
     }
+}
+
+/// Loads, runs and unloads the script, unloading it even when the run
+/// fails; the failures in the order they happened.
+async fn load_run_unload(
+    connection: &Connection,
+    scripting: &ScriptingProxy<'_>,
+    path: &Path,
+    name: &str,
+) -> Vec<String> {
+    let id = match load(scripting, path, name).await {
+        Ok(id) => id,
+        Err(e) => return vec![e],
+    };
+    let ran = run(connection, id).await;
+    let unloaded = unload(scripting, name).await;
+    [ran, unloaded]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect()
 }
 
 #[cfg(test)]

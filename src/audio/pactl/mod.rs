@@ -14,7 +14,7 @@ use crate::changes::bump;
 use async_trait::async_trait;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::watch;
 
@@ -313,15 +313,27 @@ async fn run_subscribe(tx: &watch::Sender<u64>) -> Result<bool, BackendError> {
         .stdout
         .take()
         .ok_or_else(|| BackendError::Io(std::io::Error::other("pactl subscribe: no stdout")))?;
-    let mut lines = BufReader::new(stdout).lines();
+    let saw_output = bump_on_events(BufReader::new(stdout), tx)
+        .await
+        .map_err(BackendError::Io)?;
+    let _ = child.wait().await;
+    Ok(saw_output)
+}
+
+/// Reads `pactl subscribe` lines until they end, bumping `tx` on each
+/// relevant one. Whether there was any line at all.
+async fn bump_on_events(
+    output: impl AsyncBufRead + Unpin,
+    tx: &watch::Sender<u64>,
+) -> std::io::Result<bool> {
+    let mut lines = output.lines();
     let mut saw_output = false;
-    while let Some(line) = lines.next_line().await.map_err(BackendError::Io)? {
+    while let Some(line) = lines.next_line().await? {
         saw_output = true;
         if is_relevant_event(&line) {
             bump(tx);
         }
     }
-    let _ = child.wait().await;
     Ok(saw_output)
 }
 
@@ -362,6 +374,24 @@ fn spawn_subscriber(tx: watch::Sender<u64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn subscribe_output_bumps_once_per_relevant_event() {
+        let (tx, rx) = watch::channel(0u64);
+        let output: &[u8] = b"Event 'change' on sink #60\n\
+            Event 'new' on client #7\n\
+            Event 'remove' on source-output #3\n";
+        assert!(bump_on_events(output, &tx).await.unwrap());
+        assert_eq!(*rx.borrow(), 2);
+    }
+
+    #[tokio::test]
+    async fn no_subscribe_output_is_reported_and_bumps_nothing() {
+        let (tx, rx) = watch::channel(0u64);
+        let output: &[u8] = b"";
+        assert!(!bump_on_events(output, &tx).await.unwrap());
+        assert_eq!(*rx.borrow(), 0);
+    }
 
     fn v(args: &[&str]) -> Vec<String> {
         args.iter().map(|s| s.to_string()).collect()

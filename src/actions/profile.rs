@@ -446,6 +446,23 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 
+    /// Key `k` switches to `profile`; returns once the send is done.
+    async fn switch_key(r: &Rig, profile: &str) {
+        r.action
+            .switch_to(&Control::key("k"), &key_settings(profile), profile)
+            .await;
+        idle().await;
+    }
+
+    /// Dial `d` with the default settings, shown and turned one profile on.
+    async fn turned_dial(r: &Rig) -> (Control, ProfileSettings) {
+        let c = Control::dial("d");
+        let s = ProfileSettings::default();
+        r.action.appear(&c, &s).await;
+        r.action.rotate(&c, &s, 1).await;
+        (c, s)
+    }
+
     /// QA mutation 3: the pending profile shows before the send finishes.
     /// Performance review finding 6: one read of each target device's
     /// profile file per render pass, however many controls show it.
@@ -503,11 +520,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_ignored_switch_alerts() {
         let r = rig(false);
-        let c = Control::key("k");
-        r.action
-            .switch_to(&c, &key_settings("gaming"), "gaming")
-            .await;
-        idle().await;
+        switch_key(&r, "gaming").await;
         assert_eq!(r.host.sent().len(), 1);
         assert_eq!(r.ui.alerts(), 1);
     }
@@ -525,10 +538,7 @@ mod tests {
             };
             r.action.switch_to(&c, &s, profile).await;
         }
-        r.action
-            .switch_to(&c, &key_settings("renamed"), "renamed")
-            .await;
-        idle().await;
+        switch_key(&r, "renamed").await;
         assert!(r.host.sent().is_empty(), "{:?}", r.host.sent());
         assert_eq!(r.ui.alerts(), 4);
     }
@@ -536,11 +546,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn switching_to_the_active_profile_needs_no_confirmation() {
         let r = rig(false);
-        let c = Control::key("k");
-        r.action
-            .switch_to(&c, &key_settings("Default"), "Default")
-            .await;
-        idle().await;
+        switch_key(&r, "Default").await;
         assert_eq!(r.host.sent().len(), 1);
         assert_eq!(r.ui.alerts(), 0);
     }
@@ -549,11 +555,7 @@ mod tests {
     async fn unreadable_active_profile_does_not_alert() {
         let r = rig(false);
         fs::remove_file(r.tmp.path().join("profiles/sd-1.json")).unwrap();
-        let c = Control::key("k");
-        r.action
-            .switch_to(&c, &key_settings("gaming"), "gaming")
-            .await;
-        idle().await;
+        switch_key(&r, "gaming").await;
         assert_eq!(r.host.sent().len(), 1);
         assert_eq!(r.ui.alerts(), 0);
     }
@@ -561,10 +563,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_dial_highlights_then_commits() {
         let r = rig(true);
-        let c = Control::dial("d");
-        let s = ProfileSettings::default();
-        r.action.appear(&c, &s).await;
-        r.action.rotate(&c, &s, 1).await;
+        let (c, s) = turned_dial(&r).await;
         assert_eq!(
             r.ui.events().last().unwrap(),
             "profile d claude press to switch"
@@ -611,10 +610,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_default_strip_tap_still_commits_the_highlight() {
         let r = rig(true);
-        let c = Control::dial("d");
-        let s = ProfileSettings::default();
-        r.action.appear(&c, &s).await;
-        r.action.rotate(&c, &s, 1).await;
+        let (c, s) = turned_dial(&r).await;
         r.action.tap(&c, &s, 20, false).await;
         idle().await;
         assert_eq!(r.host.sent()[0]["profile"], "claude");
@@ -625,10 +621,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn changing_settings_drops_the_highlight() {
         let r = rig(true);
-        let c = Control::dial("d");
-        let s = ProfileSettings::default();
-        r.action.appear(&c, &s).await;
-        r.action.rotate(&c, &s, 1).await;
+        let (c, s) = turned_dial(&r).await;
         r.action.settings_changed(&c, &s).await;
         r.action.commit_highlight(&c, &s).await;
         idle().await;
@@ -640,10 +633,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_dial_that_disappears_forgets_its_highlight() {
         let r = rig(true);
-        let c = Control::dial("d");
-        let s = ProfileSettings::default();
-        r.action.appear(&c, &s).await;
-        r.action.rotate(&c, &s, 1).await;
+        let (c, _) = turned_dial(&r).await;
         assert!(r.action.shared.highlighted.contains_key("d"));
         r.action.disappear(&c);
         assert!(!r.action.shared.highlighted.contains_key("d"));
