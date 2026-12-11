@@ -195,11 +195,13 @@ pub mod fake {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    /// Records calls; `set` is the bus changing.
+    /// Records calls; `set` is the bus changing; `fail` makes every call
+    /// fail (after recording it).
     pub struct FakeMedia {
         state: watch::Sender<Players>,
         calls: Mutex<Vec<String>>,
         pub watching: AtomicBool,
+        pub fail: AtomicBool,
     }
 
     impl FakeMedia {
@@ -208,6 +210,7 @@ pub mod fake {
                 state: watch::Sender::new(players),
                 calls: Mutex::default(),
                 watching: AtomicBool::new(false),
+                fail: AtomicBool::new(false),
             }
         }
         pub fn set(&self, players: Players) {
@@ -218,6 +221,9 @@ pub mod fake {
         }
         fn push(&self, call: String) -> Result<(), String> {
             self.calls.lock().unwrap().push(call);
+            if self.fail.load(Ordering::SeqCst) {
+                return Err("fake failure".into());
+            }
             Ok(())
         }
     }

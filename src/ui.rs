@@ -267,6 +267,31 @@ mod tests {
         assert_eq!(ui.is_new("k", 2), Some(true));
     }
 
+    /// Without a live OpenDeck no instance is found: nothing counts as
+    /// shown, so each frame is sent once the instance exists; alerts and
+    /// page messages are dropped.
+    #[tokio::test]
+    async fn frames_for_an_instance_opendeck_does_not_know_are_not_recorded() {
+        let ui = OpenDeckUi::default();
+        let (key, dial) = (Control::key("k"), Control::dial("d"));
+        let level = crate::brightness::brightness_view(Some(50));
+        let profile = crate::profile::key_view(Some("Default"), "gaming");
+        for c in [&key, &dial] {
+            ui.show_level(c, &level).await;
+            ui.show_profile(c, &profile).await;
+        }
+        let dnd = crate::dnd::view(crate::dnd::Inhibition::Off, false);
+        ui.show_dnd(&key, &dnd).await;
+        let layout = crate::layout::view(&crate::layout::LayoutSettings::default(), true);
+        ui.show_layout(&key, &layout).await;
+        let media = crate::media::view(&crate::media::Players::Unknown, None);
+        ui.show_media(&dial, &media).await;
+        ui.alert("k").await;
+        ui.send_to_pi("k", serde_json::json!({ "event": "x" }))
+            .await;
+        assert!(ui.last.is_empty());
+    }
+
     #[test]
     fn a_forgotten_instance_gets_its_next_frame_as_a_first_one() {
         let ui = OpenDeckUi::default();

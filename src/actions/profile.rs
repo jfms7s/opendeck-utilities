@@ -401,11 +401,14 @@ mod tests {
         tmp: tempfile::TempDir,
         host: Arc<FakeHost>,
         ui: Arc<FakeUi>,
+        /// Ticks the action's OpenDeck change channel.
+        deck: watch::Sender<u64>,
         action: ProfileAction,
     }
 
-    /// Device `sd-1` with profiles Default/claude/gaming, Default active.
-    /// `applies`: whether the fake OpenDeck acts on switch events.
+    /// A started action over device `sd-1` with profiles
+    /// Default/claude/gaming, Default active. `applies`: whether the fake
+    /// OpenDeck acts on switch events.
     fn rig(applies: bool) -> Rig {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
@@ -425,12 +428,13 @@ mod tests {
             }
         });
         let ui = Arc::new(FakeUi::default());
-        let (_tx, rx) = watch::channel(0u64);
-        let action = ProfileAction::new(OpenDeckState::at(dir), rx, host.clone(), ui.clone());
+        let (deck, rx) = watch::channel(0u64);
+        let action = ProfileAction::start(OpenDeckState::at(dir), rx, host.clone(), ui.clone());
         Rig {
             tmp,
             host,
             ui,
+            deck,
             action,
         }
     }
@@ -530,7 +534,12 @@ mod tests {
     async fn unsafe_devices_and_unknown_profiles_are_never_sent() {
         let r = rig(true);
         let c = Control::key("k");
-        for (device, profile) in [("..", "Default"), ("sd-1/..", "x"), ("sd-1", "../x")] {
+        for (device, profile) in [
+            ("..", "Default"),
+            ("sd-1/..", "x"),
+            ("sd-1", "../x"),
+            ("sd-1", " "),
+        ] {
             let s = ProfileSettings {
                 device: device.into(),
                 profile: profile.into(),
@@ -540,7 +549,37 @@ mod tests {
         }
         switch_key(&r, "renamed").await;
         assert!(r.host.sent().is_empty(), "{:?}", r.host.sent());
-        assert_eq!(r.ui.alerts(), 4);
+        assert_eq!(r.ui.alerts(), 5);
+    }
+
+    /// A profile switched in OpenDeck itself shows on the controls.
+    #[tokio::test(start_paused = true)]
+    async fn a_switch_made_in_opendeck_re_renders_the_controls() {
+        let r = rig(false);
+        let c = Control::key("k");
+        r.action.appear(&c, &key_settings("gaming")).await;
+        assert_eq!(r.ui.events(), vec!["profile k gaming press to switch"]);
+        select(r.tmp.path(), "sd-1", "gaming");
+        r.deck.send_modify(|n| *n += 1);
+        idle().await;
+        assert_eq!(r.ui.events().last().unwrap(), "profile k gaming active");
+    }
+
+    /// A strip tap on a device without profiles has nowhere to go.
+    #[tokio::test(start_paused = true)]
+    async fn a_tap_with_no_profile_to_go_to_alerts() {
+        let r = rig(true);
+        let c = Control::dial("d");
+        let s = ProfileSettings {
+            device: "sd-9".into(),
+            strip_tap: crate::profile::StripTap::HalfStep,
+            ..ProfileSettings::default()
+        };
+        r.action.tap(&c, &s, 150, false).await;
+        r.action.tap(&c, &s, 20, true).await;
+        idle().await;
+        assert!(r.host.sent().is_empty());
+        assert_eq!(r.ui.alerts(), 2);
     }
 
     #[tokio::test(start_paused = true)]

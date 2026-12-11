@@ -195,12 +195,28 @@ mod tests {
         (DndAction::new(port.clone(), ui.clone()), port, ui)
     }
 
-    #[tokio::test]
-    async fn a_press_inhibits_and_the_next_releases_the_same_cookie() {
+    /// Key `k`, shown with DND off and pressed once: the plugin holds
+    /// cookie 1.
+    async fn pressed_once() -> (DndAction, Arc<FakeNotifications>, Arc<FakeUi>, Control) {
         let (action, port, ui) = rig(Inhibition::Off);
         let k = Control::key("k");
         action.appear(&k).await;
         action.press(&k).await;
+        (action, port, ui, k)
+    }
+
+    /// Keys `a` and `b`, shown with DND off.
+    async fn two_keys() -> (DndAction, Arc<FakeUi>, Control, Control) {
+        let (action, _port, ui) = rig(Inhibition::Off);
+        let (a, b) = (Control::key("a"), Control::key("b"));
+        action.appear(&a).await;
+        action.appear(&b).await;
+        (action, ui, a, b)
+    }
+
+    #[tokio::test]
+    async fn a_press_inhibits_and_the_next_releases_the_same_cookie() {
+        let (action, port, ui, k) = pressed_once().await;
         assert_eq!(ui.events().last().unwrap(), "dnd k On press to resume");
         action.press(&k).await;
         assert_eq!(ui.events().last().unwrap(), "dnd k Off press to silence");
@@ -223,10 +239,7 @@ mod tests {
     /// Two keys share the one inhibition.
     #[tokio::test]
     async fn every_key_shows_the_shared_state() {
-        let (action, _port, ui) = rig(Inhibition::Off);
-        let (a, b) = (Control::key("a"), Control::key("b"));
-        action.appear(&a).await;
-        action.appear(&b).await;
+        let (action, ui, a, _b) = two_keys().await;
         action.press(&a).await;
         let mut last: Vec<String> = ui.events().split_off(ui.events().len() - 2);
         last.sort();
@@ -252,6 +265,27 @@ mod tests {
         panic!("not re-rendered: {:?}", ui.events());
     }
 
+    /// A failed UnInhibit alerts and forgets the cookie: the server no
+    /// longer knows it or can't be reached.
+    #[tokio::test]
+    async fn a_failed_release_alerts_and_forgets_the_cookie() {
+        let (action, port, ui, k) = pressed_once().await;
+        *port.fail.lock().unwrap() = true;
+        action.press(&k).await;
+        assert_eq!(port.calls(), vec!["inhibit", "uninhibit 1"]);
+        assert_eq!(ui.alerts(), 1);
+        assert!(action.held().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_hidden_key_is_no_longer_rendered() {
+        let (action, ui, a, _b) = two_keys().await;
+        action.disappear(&a);
+        ui.clear();
+        action.render_all().await;
+        assert_eq!(ui.events(), vec!["dnd b Off press to silence"]);
+    }
+
     #[tokio::test]
     async fn a_failed_call_alerts_and_keeps_no_cookie() {
         let (action, port, ui) = rig(Inhibition::Off);
@@ -267,10 +301,7 @@ mod tests {
     /// inhibition shows "by desktop" and a press sends no stale UnInhibit.
     #[tokio::test]
     async fn a_cookie_from_before_a_server_restart_is_not_used() {
-        let (action, port, ui) = rig(Inhibition::Off);
-        let k = Control::key("k");
-        action.appear(&k).await;
-        action.press(&k).await;
+        let (action, port, ui, k) = pressed_once().await;
         port.generation
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         port.set(Inhibition::On);
