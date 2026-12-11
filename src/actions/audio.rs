@@ -566,9 +566,15 @@ mod tests {
     }
 
     fn rig() -> Rig {
+        rig_with(AudioAction::new)
+    }
+
+    /// An action made by `build` (`AudioAction::new`, or `start` with its
+    /// background tasks) over the fixture snapshot.
+    fn rig_with(build: fn(Arc<dyn AudioBackend>, Arc<dyn Ui>) -> AudioAction) -> Rig {
         let backend = Arc::new(FakeBackend::new(fixture_snapshot()));
         let ui = Arc::new(FakeUi::default());
-        let action = AudioAction::new(backend.clone(), ui.clone());
+        let action = build(backend.clone(), ui.clone());
         Rig {
             backend,
             ui,
@@ -1112,6 +1118,62 @@ mod tests {
         tokio::time::sleep(DEBOUNCE * 2).await;
         assert!(!r.action.shared.stale.load(Ordering::SeqCst));
         assert!(r.ui.events().last().unwrap().contains("unavailable"));
+    }
+
+    /// Started, the action runs queued operations in the background and
+    /// re-reads on every change tick; once the subscriber gives up, kicks
+    /// still refresh.
+    #[tokio::test(start_paused = true)]
+    async fn a_started_action_runs_jobs_and_follows_changes() {
+        let r = rig_with(AudioAction::start);
+        let c = Control::dial("d");
+        let s = AudioSettings::default();
+        r.action.appear(&c, &s).await;
+        r.action.rotate(&c, &s, 1, false);
+        tokio::time::sleep(DEBOUNCE).await;
+        assert_eq!(
+            r.backend.calls(),
+            vec![format!("volume Sink({RAZER:?}) 52")]
+        );
+        let set_razer = |volume| {
+            let mut snap = r.backend.snapshot.lock().unwrap();
+            snap.sinks
+                .iter_mut()
+                .find(|d| d.name == RAZER)
+                .unwrap()
+                .volume = volume;
+        };
+        let tx = r.backend.subscribed.lock().unwrap().take().unwrap();
+        set_razer(80);
+        tx.send_modify(|n| *n += 1);
+        tokio::time::sleep(DEBOUNCE * 2).await;
+        assert_eq!(r.ui.events().last().unwrap(), "level d 80%");
+        drop(tx);
+        set_razer(30);
+        r.action.shared.kick.notify_one();
+        tokio::time::sleep(DEBOUNCE * 2).await;
+        assert_eq!(r.ui.events().last().unwrap(), "level d 30%");
+    }
+
+    /// New settings are kept and shown at once, and the page gets the
+    /// choices from the cached snapshot.
+    #[tokio::test]
+    async fn changed_settings_are_kept_and_shown() {
+        let r = rig();
+        let c = Control::key("k");
+        r.action.appear(&c, &AudioSettings::default()).await;
+        r.action.refresh().await;
+        let mic = AudioSettings {
+            target: crate::audio::target::TargetKind::DefaultInput,
+            ..AudioSettings::default()
+        };
+        r.action.settings_changed(&c, &mic).await;
+        r.action.render_all().await;
+        r.action.send_choices(&c, &mic).await;
+        assert_eq!(
+            r.ui.events()[1..],
+            ["level k muted", "level k muted", "pi k audioChoices"]
+        );
     }
 
     #[test]
