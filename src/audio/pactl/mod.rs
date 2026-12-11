@@ -106,6 +106,17 @@ fn spawn_error(e: std::io::Error) -> BackendError {
     }
 }
 
+/// What a finished `pactl` printed, or its trimmed stderr when it failed.
+fn stdout_of(args: &[String], output: &std::process::Output) -> Result<String, BackendError> {
+    if !output.status.success() {
+        return Err(BackendError::Failed {
+            args: args.join(" "),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// Every `pactl` invocation starts here. Its messages (notably the
 /// `pactl subscribe` event lines) are gettext-translated, so force the C
 /// locale to keep them parseable.
@@ -211,13 +222,7 @@ impl PactlBackend {
         .await
         .map_err(|_| BackendError::Timeout(PACTL))?
         .map_err(spawn_error)?;
-        if !output.status.success() {
-            return Err(BackendError::Failed {
-                args: args.join(" "),
-                stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-            });
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        stdout_of(args, &output)
     }
 
     async fn json(what: &[&str]) -> Result<String, BackendError> {
