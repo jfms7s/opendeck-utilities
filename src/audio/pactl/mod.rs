@@ -570,6 +570,50 @@ mod tests {
         assert!(!is_relevant_event("garbage"));
     }
 
+    /// A missing `pactl` (or `flatpak-spawn`) is "not installed", which is
+    /// not retried; any other spawn failure is plain I/O.
+    #[test]
+    fn spawn_failures_map_to_not_installed_or_io() {
+        let missing = spawn_error(std::io::ErrorKind::NotFound.into());
+        assert!(
+            matches!(missing, BackendError::NotInstalled(PACTL)),
+            "{missing:?}"
+        );
+        let denied = spawn_error(std::io::ErrorKind::PermissionDenied.into());
+        assert!(matches!(denied, BackendError::Io(_)), "{denied:?}");
+    }
+
+    fn output(code: i32, stdout: &str, stderr: &str) -> std::process::Output {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_finished_pactl_gives_its_output_or_its_error() {
+        let args = v(&["set-sink-mute", "s", "1"]);
+        assert_eq!(stdout_of(&args, &output(0, "[]\n", "")).unwrap(), "[]\n");
+        match stdout_of(&args, &output(1, "", "Failure: No such entity\n")) {
+            Err(BackendError::Failed { args, stderr }) => {
+                assert_eq!(args, "set-sink-mute s 1");
+                assert_eq!(stderr, "Failure: No such entity");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Only device names are checked: an app stream is a number.
+    #[test]
+    fn nodes_are_checked_by_name() {
+        assert!(check_node(&Node::Sink("s".into())).is_ok());
+        assert!(check_node(&Node::SinkInput(7)).is_ok());
+        let err = check_node(&Node::Source("-m".into())).unwrap_err();
+        assert!(matches!(err, BackendError::UnsafeName(_)), "{err:?}");
+    }
+
     #[test]
     fn missing_pactl_is_not_retried() {
         assert!(!should_retry(&BackendError::NotInstalled(PACTL)));
