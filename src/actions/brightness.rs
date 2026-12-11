@@ -460,10 +460,12 @@ mod tests {
     }
 
     struct Rig {
-        _tmp: tempfile::TempDir,
+        tmp: tempfile::TempDir,
         host: Arc<FakeHost>,
         ui: Arc<FakeUi>,
         store: Arc<FakeStore>,
+        /// Ticks the action's OpenDeck change channel.
+        deck: watch::Sender<u64>,
         action: BrightnessAction,
     }
 
@@ -485,11 +487,25 @@ mod tests {
 
     const H: i64 = 3600;
 
-    /// An action over a temp OpenDeck config at `brightness` (`None`: no
-    /// settings.json). `applies`: whether the fake OpenDeck acts on events.
-    /// Its clock is a UTC day starting at `start` (seconds), advancing with
-    /// tokio's (paused) clock.
     fn rig_at(brightness: Option<u64>, applies: bool, start: i64) -> Rig {
+        rig_with(brightness, applies, start, BrightnessAction::new)
+    }
+
+    /// `BrightnessAction::new`, or `start` with its background tasks.
+    type Build = fn(
+        OpenDeckState,
+        watch::Receiver<u64>,
+        Arc<dyn Host>,
+        Arc<dyn Ui>,
+        Arc<dyn LocalClock>,
+        Arc<dyn ScheduleStore>,
+    ) -> BrightnessAction;
+
+    /// An action (made by `build`) over a temp OpenDeck config at
+    /// `brightness` (`None`: no settings.json). `applies`: whether the fake
+    /// OpenDeck acts on events. Its clock is a UTC day starting at `start`
+    /// (seconds), advancing with tokio's (paused) clock.
+    fn rig_with(brightness: Option<u64>, applies: bool, start: i64, build: Build) -> Rig {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         if let Some(v) = brightness {
@@ -502,11 +518,11 @@ mod tests {
             }
         });
         let ui = Arc::new(FakeUi::default());
-        let (_tx, rx) = watch::channel(0u64);
+        let (deck, rx) = watch::channel(0u64);
         let began = tokio::time::Instant::now();
         let clock = FakeZone::fixed(move || start + began.elapsed().as_secs() as i64);
         let store = Arc::new(FakeStore::default());
-        let action = BrightnessAction::new(
+        let action = build(
             OpenDeckState::at(dir.clone()),
             rx,
             host.clone(),
@@ -515,10 +531,11 @@ mod tests {
             store.clone(),
         );
         Rig {
-            _tmp: tmp,
+            tmp,
             host,
             ui,
             store,
+            deck,
             action,
         }
     }
@@ -554,6 +571,55 @@ mod tests {
         assert_eq!(r.host.sent(), vec![set(10)]);
         tokio::time::sleep(Duration::from_secs(60)).await;
         assert_eq!(r.host.sent(), vec![set(10), set(70)]);
+    }
+
+    /// A started action re-renders when OpenDeck's config changes, picks up
+    /// a schedule set after it started (none before), and re-times when the
+    /// schedule is edited while it waits for the next boundary.
+    #[tokio::test(start_paused = true)]
+    async fn a_started_action_follows_deck_changes_and_schedule_edits() {
+        let r = rig_with(Some(50), true, 22 * H + 59 * 60, BrightnessAction::start);
+        let c = Control::key("k");
+        r.action.appear(&c).await;
+        write_brightness(r.tmp.path(), 70);
+        r.deck.send_modify(|n| *n += 1);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(r.ui.events().last().unwrap(), "level k 70%");
+        r.action.edit_schedule(night_and_morning()).await;
+        tokio::time::sleep(Duration::from_secs(70)).await;
+        idle().await;
+        assert_eq!(r.host.sent(), vec![set(10)]);
+        // Now 23:01:15, waiting for 08:00: an edit moves the next change.
+        let half_past = Schedule::from_value(&json!([
+            { "time": "23:30", "value": 40 },
+            { "time": "08:00", "value": 70 }
+        ]));
+        r.action.edit_schedule(half_past).await;
+        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+        assert_eq!(r.host.sent(), vec![set(10), set(40)]);
+    }
+
+    /// The dial press toggles the presets, a long touch too, and a
+    /// half-step strip tap steps; a turn of no ticks sends nothing.
+    #[tokio::test(start_paused = true)]
+    async fn dial_presses_and_strip_taps_send_their_targets() {
+        let r = rig(Some(50), true);
+        let c = Control::dial("d");
+        let s = BrightnessSettings::default();
+        r.action.appear(&c).await;
+        r.action.toggle(&c, &s).await;
+        idle().await;
+        r.action.tap(&c, &s, 20, true).await;
+        idle().await;
+        let half_step = BrightnessSettings {
+            strip_tap: crate::brightness::StripTap::HalfStep,
+            ..s
+        };
+        r.action.tap(&c, &half_step, 150, false).await;
+        r.action.rotate(&c, &s, 0).await;
+        idle().await;
+        assert_eq!(r.host.sent(), vec![set(0), set(50), set(55)]);
+        assert_eq!(r.ui.alerts(), 0);
     }
 
     /// Decision 4: a manual change after a boundary stays until the next.
@@ -600,6 +666,10 @@ mod tests {
         let r = rig_at(Some(50), true, H);
         let c = Control::dial("d");
         r.action
+            .page_message(&c, &json!({ "event": "somethingElse" }))
+            .await;
+        assert!(r.ui.events().is_empty(), "an unknown message is ignored");
+        r.action
             .page_message(&c, &json!({ "event": "requestChoices" }))
             .await;
         assert_eq!(r.ui.events(), vec!["pi d brightnessSchedule"]);
@@ -637,6 +707,24 @@ mod tests {
         assert_eq!(merge(Ask::Step(90), Ask::Step(90)), Ask::Step(100));
         assert_eq!(merge(Ask::Step(5), Ask::Set(30)), Ask::Set(30));
         assert_eq!(merge(Ask::Set(30), Ask::Set(40)), Ask::Set(40));
+    }
+
+    /// A set without a known outcome is still a target; a negative step
+    /// is a decrease by its size.
+    #[test]
+    fn asks_become_opendeck_events() {
+        let blind_set = Request {
+            change: BrightnessChange::Set,
+            value: 30,
+            expected: None,
+        };
+        assert_eq!(Ask::from_request(&blind_set), Ask::Set(30));
+        let (event, expected) = Ask::Step(-15).event(Some(50));
+        assert_eq!(
+            event,
+            json!({"event": "deviceBrightness", "action": "decrease", "value": 15})
+        );
+        assert_eq!(expected, Some(35));
     }
 
     #[test]
