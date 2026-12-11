@@ -675,6 +675,14 @@ mod tests {
         (tmp, OpenDeckState::at(dir))
     }
 
+    /// No OpenDeck config directory found.
+    fn no_dir() -> OpenDeckState {
+        OpenDeckState {
+            dir: None,
+            reads: Default::default(),
+        }
+    }
+
     #[test]
     fn reads_brightness() {
         let (_tmp, s) = fixture();
@@ -700,10 +708,7 @@ mod tests {
         assert_eq!(s.brightness(), None);
         assert!(s.profiles("sd-2").is_empty());
         assert_eq!(s.active_profile("sd-2"), None);
-        let none = OpenDeckState {
-            dir: None,
-            reads: Default::default(),
-        };
+        let none = no_dir();
         assert_eq!(none.brightness(), None);
         assert!(none.fingerprint().is_empty());
     }
@@ -908,11 +913,43 @@ mod tests {
                 .contains(&tmp.path().join("settings.json").display().to_string())
         );
         assert!(s.profile_unreadable_reason("sd-1").ends_with("sd-1.json"));
-        let none = OpenDeckState {
-            dir: None,
-            reads: Default::default(),
-        };
+        let none = no_dir();
         assert!(none.brightness_unreadable_reason().contains("not found"));
+        assert_eq!(
+            none.profile_unreadable_reason("sd-1"),
+            no_config_dir(platform::MACOS)
+        );
+    }
+
+    /// Without `profiles/` only `settings.json` (missing too) is tracked.
+    #[test]
+    fn fingerprint_of_an_empty_dir_tracks_settings_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = OpenDeckState::at(tmp.path().to_path_buf());
+        assert_eq!(
+            s.fingerprint(),
+            vec![(tmp.path().join("settings.json"), None)]
+        );
+    }
+
+    /// With no config dir there is nothing to watch, but the channel stays
+    /// open (no tick, not closed) for the actions holding it.
+    #[tokio::test(start_paused = true)]
+    async fn the_watcher_of_no_config_dir_never_ticks_and_stays_open() {
+        let rx = spawn_watcher(no_dir());
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(rx.has_changed().ok(), Some(false));
+    }
+
+    /// Watching a path that doesn't exist fails; `watch_tree` ignores it and
+    /// the parent's watch reports the path's creation.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn watching_a_missing_path_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = fswatch::Watcher::new().expect("inotify");
+        assert!(w.add(tmp.path()).is_ok());
+        assert!(w.add(&tmp.path().join("missing")).is_err());
     }
 
     /// `settings.json` and `profiles/<device>.json` are copied from OpenDeck
@@ -943,6 +980,15 @@ mod tests {
         let native = tmp.path().join(CANDIDATES_LINUX[0]);
         fs::create_dir_all(&native).unwrap();
         assert_eq!(find_config_dir_in(tmp.path(), linux), Some(native));
+    }
+
+    #[test]
+    fn the_platforms_own_config_dir_is_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(find_config_dir(tmp.path()), None);
+        let own = tmp.path().join(candidates(platform::MACOS)[0]);
+        fs::create_dir_all(&own).unwrap();
+        assert_eq!(find_config_dir(tmp.path()), Some(own));
     }
 
     #[test]
