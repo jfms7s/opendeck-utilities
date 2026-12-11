@@ -438,15 +438,126 @@ mod tests {
 
     #[tokio::test]
     async fn set_default_device_must_exist_in_that_kind() {
+        for (kind, name) in [(TargetKind::DefaultOutput, ""), (TargetKind::App, "chrome")] {
+            let (r, calls) = run(
+                kind,
+                name,
+                AudioSettings::default(),
+                Operation::SetDefaultDevice("alsa_input.usb-webcam-02.mono-fallback".into()),
+            )
+            .await;
+            assert!(matches!(r, Err(BackendError::NoTarget)), "{kind:?}");
+            assert!(calls.is_empty());
+        }
+    }
+
+    /// A named device becomes the default of its kind, or the sink an
+    /// app's streams move to.
+    #[tokio::test]
+    async fn naming_a_device_sets_the_default_or_moves_the_app() {
         let (r, calls) = run(
             TargetKind::DefaultOutput,
             "",
             AudioSettings::default(),
-            Operation::SetDefaultDevice("alsa_input.usb-webcam-02.mono-fallback".into()),
+            Operation::SetDefaultDevice(HDMI.into()),
         )
         .await;
-        assert!(matches!(r, Err(BackendError::NoTarget)));
+        r.unwrap();
+        assert_eq!(calls, vec![format!("default Output {HDMI}")]);
+        let (r, calls) = run(
+            TargetKind::App,
+            "chrome",
+            AudioSettings::default(),
+            Operation::SetDefaultDevice(HDMI.into()),
+        )
+        .await;
+        r.unwrap();
+        assert_eq!(
+            calls,
+            vec![format!("move 100 {HDMI}"), format!("move 101 {HDMI}")]
+        );
+    }
+
+    #[tokio::test]
+    async fn app_set_volume_is_capped_and_a_one_sink_cycle_stays_put() {
+        let (_, calls) = run(
+            TargetKind::App,
+            "chrome",
+            AudioSettings::default(),
+            Operation::SetVolume(140),
+        )
+        .await;
+        assert_eq!(
+            calls,
+            vec!["volume SinkInput(100) 100", "volume SinkInput(101) 100"]
+        );
+        let settings = AudioSettings {
+            cycle_devices: vec![RAZER.to_string()],
+            ..AudioSettings::default()
+        };
+        let (r, calls) = run(
+            TargetKind::App,
+            "chrome",
+            settings,
+            Operation::CycleDevice(1),
+        )
+        .await;
+        r.unwrap();
         assert!(calls.is_empty());
+    }
+
+    /// With no sink left to cycle to, and for an app without streams,
+    /// there is nothing to act on.
+    #[tokio::test]
+    async fn nothing_to_cycle_to_or_no_streams_is_no_target() {
+        let mut snap = fixture_snapshot();
+        let device = snap.sinks[0].clone();
+        snap.sinks.clear();
+        let fake = FakeBackend::new(snap.clone());
+        let s = AudioSettings::default();
+        for resolved in [
+            Resolved::Device {
+                kind: DeviceKind::Output,
+                device,
+            },
+            Resolved::App { streams: vec![] },
+        ] {
+            let r = execute(&fake, &snap, &resolved, &s, &Operation::CycleDevice(1)).await;
+            assert!(matches!(r, Err(BackendError::NoTarget)), "{r:?}");
+        }
+        assert!(fake.calls().is_empty());
+    }
+
+    /// Nothing to predict is still a known state (true, unchanged); a
+    /// device gone from the snapshot can't be predicted (false).
+    #[test]
+    fn local_updates_without_anything_to_change() {
+        let mut snap = fixture_snapshot();
+        let s = AudioSettings::default();
+        let device = resolve(TargetKind::DefaultOutput, "", &snap);
+        assert!(apply_locally(&mut snap, &device, &s, &Operation::None));
+        assert_eq!(snap, fixture_snapshot());
+        for nothing in [
+            Resolved::App { streams: vec![] },
+            Resolved::Unavailable {
+                label: "gone".into(),
+            },
+        ] {
+            assert!(apply_locally(
+                &mut snap,
+                &nothing,
+                &s,
+                &Operation::ToggleMute
+            ));
+        }
+        assert_eq!(snap, fixture_snapshot());
+        snap.sinks.clear();
+        assert!(!apply_locally(
+            &mut snap,
+            &device,
+            &s,
+            &Operation::ToggleMute
+        ));
     }
 
     #[tokio::test]
