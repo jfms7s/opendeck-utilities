@@ -266,6 +266,24 @@ mod tests {
         assert_eq!(ui.alerts(), 0);
     }
 
+    /// A player that refuses a command alerts the dial; with the bus
+    /// unreadable there is no player to send to.
+    #[tokio::test]
+    async fn a_refused_command_alerts_and_an_unreadable_bus_sends_nothing() {
+        let (action, port, ui) = rig(Players::Listed(vec![player("b", "Song", Status::Playing)]));
+        let d = Control::dial("d");
+        action.appear(&d).await;
+        port.fail.store(true, Ordering::SeqCst);
+        action.command(&d, Command::Next);
+        settle().await;
+        assert_eq!(port.calls(), vec!["Next org.mpris.MediaPlayer2.b"]);
+        assert_eq!(ui.alerts(), 1);
+        port.set(Players::Unknown);
+        action.command(&d, Command::PlayPause);
+        settle().await;
+        assert_eq!(port.calls().len(), 1);
+    }
+
     #[tokio::test]
     async fn a_player_that_cannot_seek_ignores_rotation() {
         let mut p = player("b", "Song", Status::Playing);
