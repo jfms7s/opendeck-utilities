@@ -247,8 +247,8 @@ mod tests {
 
     #[test]
     fn out_of_range_numbers_clamp_instead_of_resetting_to_zero() {
-        // What the PI used to send for a mistyped "300" (QA review): it must
-        // never turn the deck dark.
+        // A mistyped "300" from the property inspector must never turn the
+        // deck dark.
         let parsed: BrightnessSettings = serde_json::from_value(serde_json::json!({
             "key_op": "set", "value": 300, "preset_a": -5, "preset_b": 256, "step": 0
         }))

@@ -142,10 +142,9 @@ impl AudioAction {
         let result = self.read().await;
         let mut slot = self.shared.snapshot.write().await;
         if result.is_ok() && self.shared.local_writes.load(Ordering::SeqCst) != writes {
-            // Read before a local update landed. Ask the watcher for another
-            // read rather than trusting the change channel to bump again:
-            // a backend may count this read as delivered (CoreAudio's
-            // `Seen::record`), and it may hold an outside change too.
+            // Read before a local update landed. Kick the watcher for another
+            // read: the change channel may not bump again (a backend can
+            // count this read as delivered).
             self.shared.kick.notify_one();
             return;
         }
@@ -620,7 +619,7 @@ mod tests {
         assert!(a.press_released("d").is_some());
     }
 
-    /// QA mutation 1 (the d0aad42 fix): hold + turn + release fires only
+    /// Hold + turn + release fires only
     /// the volume change, never the press or long-press operation.
     #[tokio::test]
     async fn hold_turn_release_only_changes_the_volume() {
@@ -660,8 +659,8 @@ mod tests {
         );
     }
 
-    /// Performance review: a fast spin is summed into one `pactl` call and
-    /// read from the cache, not one snapshot per tick.
+    /// A fast spin is summed into one `pactl` call and read from the cache,
+    /// not one snapshot per tick.
     #[tokio::test]
     async fn queued_ticks_become_one_call_and_build_on_each_other() {
         let r = rig();
@@ -683,8 +682,8 @@ mod tests {
         );
     }
 
-    /// QA mutation M9: ticks from two dials turned together are summed per
-    /// dial, never into one call with the other dial's target.
+    /// Ticks from two dials turned together are summed per dial, never into
+    /// one call with the other dial's target.
     #[tokio::test]
     async fn two_dials_turned_together_change_their_own_targets() {
         const SPDIF: &str = "alsa_output.pci-0000_2f_00.4.iec958-stereo";
@@ -732,8 +731,8 @@ mod tests {
         );
     }
 
-    /// QA mutation 4 / PTT lifecycle: a held push-to-talk control that
-    /// disappears re-mutes, and its press state is forgotten.
+    /// A held push-to-talk control that disappears re-mutes, and its press
+    /// state is forgotten.
     #[tokio::test]
     async fn a_held_push_to_talk_key_that_disappears_mutes_again() {
         let r = rig();
@@ -755,9 +754,8 @@ mod tests {
         assert!(r.action.shared.instances.is_empty());
     }
 
-    /// QA mutation M11: a push-to-talk dial that is held and turned moves
-    /// from `pressed` to `consumed`, and must still re-mute when it
-    /// disappears while held.
+    /// A push-to-talk dial that is held and turned moves from `pressed` to
+    /// `consumed`, and must still re-mute when it disappears while held.
     #[tokio::test]
     async fn a_held_and_turned_push_to_talk_dial_that_disappears_mutes_again() {
         let r = rig();
@@ -867,8 +865,8 @@ mod tests {
         assert_eq!(r.backend.calls().len(), 2, "nothing left to run");
     }
 
-    /// Review: a job stuck in flight (slow `pactl`) must not stop the exit
-    /// re-mute from being sent.
+    /// A job stuck in flight (slow `pactl`) must not stop the exit re-mute
+    /// from being sent.
     #[tokio::test(start_paused = true)]
     async fn exit_remutes_even_while_a_job_is_stuck() {
         let r = rig();
@@ -885,8 +883,8 @@ mod tests {
         );
     }
 
-    /// QA mutation M12: the retry re-reads the audio system first, so it
-    /// re-targets the current default input rather than the cached one.
+    /// The retry re-reads the audio system first, so it re-targets the
+    /// current default input rather than the cached one.
     #[tokio::test]
     async fn a_failed_push_to_talk_mute_is_retried_on_a_fresh_read() {
         const OTHER: &str = "alsa_input.test-other";
@@ -931,9 +929,9 @@ mod tests {
         assert_eq!(r.ui.events().iter().filter(|e| *e == "alert k").count(), 1);
     }
 
-    /// QA mutation M19: after a failed operation the control re-reads the
-    /// audio system, so the cache holds what actually happened rather than
-    /// the state before the attempt.
+    /// After a failed operation the control re-reads the audio system, so
+    /// the cache holds what actually happened rather than the state before
+    /// the attempt.
     #[tokio::test]
     async fn a_failed_operation_alerts_and_rereads() {
         let r = rig();
@@ -1069,9 +1067,8 @@ mod tests {
                 format!("volume Sink({RAZER:?}) 57"),
             ]
         );
-        // The dropped read asked the watcher for a fresh one (adversarial
-        // review: CoreAudio counts the dropped read as delivered, so no
-        // change tick may follow).
+        // The dropped read asked the watcher for a fresh one (no change
+        // tick may follow it).
         tokio::time::timeout(Duration::from_millis(1), r.action.shared.kick.notified())
             .await
             .expect("the dropped refresh kicks the watcher");

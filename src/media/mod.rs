@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use std::time::Duration;
 use tokio::sync::watch;
 
-/// How far one detent seeks (ruling 3).
+/// How far one detent seeks.
 pub const SEEK_PER_TICK: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -65,7 +65,7 @@ pub enum Players {
     Listed(Vec<Player>),
 }
 
-/// The player a dial follows (ruling 4): a playing one (the one followed
+/// The player a dial follows: a playing one (the one followed
 /// last if it is among them, else the first by bus name); else the one
 /// followed last if it still exists; else the first by bus name.
 pub fn pick<'a>(players: &'a [Player], last: Option<&str>) -> Option<&'a Player> {

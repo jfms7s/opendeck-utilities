@@ -47,7 +47,7 @@ impl ScheduleStore for GlobalSettingsStore {
     }
 }
 
-/// A dial spin settles into one `opendeck` launch (perf review).
+/// A dial spin settles into one `opendeck` launch.
 const SETTLE: Duration = Duration::from_millis(120);
 
 /// What is sent to OpenDeck. With the brightness known every gesture is an
@@ -91,7 +91,7 @@ impl Ask {
     }
 }
 
-/// How to confirm a request (spec §6.5): nothing to check when the value
+/// How to confirm a request: nothing to check when the value
 /// can't change; can't check when the current value is unknown.
 fn confirm_rule(state: &OpenDeckState, before: Option<u8>, expected: Option<u8>) -> Confirm {
     match (before, expected) {
@@ -128,7 +128,6 @@ pub struct BrightnessAction {
 }
 
 impl BrightnessAction {
-    /// Builds the action and starts its re-render task.
     /// Builds the action and starts its re-render and schedule tasks.
     pub fn start(
         state: OpenDeckState,
@@ -641,7 +640,7 @@ mod tests {
         assert_eq!(r.host.sent().last(), Some(&set(70)));
     }
 
-    /// Decision 3: started at 01:00, the night value applies at once; a
+    /// Started at 01:00, the night value applies at once; a
     /// later read of the same settings applies nothing.
     #[tokio::test(start_paused = true)]
     async fn the_first_load_applies_the_current_period() {
@@ -681,7 +680,7 @@ mod tests {
         assert_eq!(*r.store.saved.lock().unwrap(), vec![night_and_morning()]);
         assert!(r.host.sent().is_empty(), "an edit applies nothing at once");
         // A start-up read arriving after an edit neither catches up nor
-        // reverts the edit (adversarial review).
+        // reverts the edit.
         r.action.load_schedule(Schedule::default()).await;
         idle().await;
         assert!(r.host.sent().is_empty());
@@ -762,7 +761,7 @@ mod tests {
         assert_eq!(r.ui.alerts(), 0);
     }
 
-    /// Performance review finding 6: one OpenDeck change re-renders every
+    /// One OpenDeck change re-renders every
     /// control from a single read of settings.json.
     #[tokio::test(start_paused = true)]
     async fn a_render_pass_reads_settings_once_for_every_control() {
@@ -778,7 +777,7 @@ mod tests {
         assert_eq!(shown, ["level a 50%", "level b 50%", "level c 50%"]);
     }
 
-    /// QA mutation 2: a request OpenDeck ignores must alert.
+    /// A request OpenDeck ignores must alert.
     #[tokio::test(start_paused = true)]
     async fn an_ignored_request_alerts_the_key() {
         let r = rig(Some(50), false);
@@ -787,7 +786,7 @@ mod tests {
         assert_eq!(r.ui.alerts(), 1);
     }
 
-    /// Tech-decisions review: unreadable state is not "OpenDeck ignored it".
+    /// Unreadable state is not "OpenDeck ignored it".
     #[tokio::test(start_paused = true)]
     async fn unknown_brightness_sends_steps_without_alerting() {
         let r = rig(None, false);

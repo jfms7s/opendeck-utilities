@@ -457,8 +457,8 @@ mod tests {
         assert_eq!(ids.get("gone"), None);
     }
 
-    /// Performance review: a write made the action re-read (via `written`)
-    /// and then the safety re-read found the same change and bumped again.
+    /// A write makes the action re-read (via `written`); the safety re-read
+    /// that finds the same change must not bump again.
     #[test]
     fn a_change_the_action_already_read_is_not_reported_again() {
         let mut last = None;

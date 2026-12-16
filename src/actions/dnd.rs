@@ -224,7 +224,7 @@ mod tests {
         assert_eq!(ui.alerts(), 0);
     }
 
-    /// Ruling 2 (a): someone else's DND shows "On" and a press only alerts.
+    /// Someone else's DND shows "On" and a press only alerts.
     #[tokio::test]
     async fn dnd_from_elsewhere_shows_on_and_a_press_alerts() {
         let (action, port, ui) = rig(Inhibition::On);

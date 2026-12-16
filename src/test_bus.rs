@@ -1,8 +1,8 @@
 //! Test harness for the D-Bus side: a private `dbus-daemon` per test, so
 //! nothing touches the session bus, the desktop's real Do Not Disturb or
-//! its media players. opendeck-power-profile's harness
-//! (`src/test_support.rs` there), trimmed. The fake services live next to
-//! the code they stand in for.
+//! its media players. Modelled on the harness in the separate
+//! opendeck-power-profile plugin (`src/test_support.rs` there), trimmed.
+//! The fake services live next to the code they stand in for.
 
 use std::fs::{OpenOptions, Permissions};
 use std::io::{BufRead, BufReader, Write};

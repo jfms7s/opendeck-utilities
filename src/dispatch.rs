@@ -1,4 +1,4 @@
-//! The one send-and-confirm mechanism for host requests (spec §6.5), shared
+//! The one send-and-confirm mechanism for host requests, shared
 //! by Device Brightness and Switch Profile.
 //!
 //! Each coalescing key (one for brightness, one per device for profiles)
@@ -331,7 +331,7 @@ mod tests {
         assert_eq!(ui.events(), vec!["alert i2"]);
     }
 
-    /// Code-quality review: a request submitted while the previous one is
+    /// A request submitted while the previous one is
     /// still being sent overtakes it, so the older one stops waiting and
     /// never alerts, and the newer one goes out as soon as that send ends.
     #[tokio::test(start_paused = true)]

@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(v.value_text, "");
     }
 
-    /// Code-quality review: on macOS (cap 100) a device at full volume
+    /// On macOS (cap 100) a device at full volume
     /// shows a full bar even with Maximum volume at 150 %; without a cap
     /// the bar is relative to Maximum volume as before.
     #[test]

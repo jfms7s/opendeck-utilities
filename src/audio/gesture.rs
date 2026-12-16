@@ -35,8 +35,7 @@ fn op(op: OpKind) -> GestureSetting {
 
 /// Fills unset gestures with the controller's defaults (spec §6.2).
 pub fn effective(settings: &AudioSettings, controller: Controller) -> Effective {
-    // A long touch used to reach the plugin as a plain tap, so on a dial
-    // the hold slot defaults to the tap's default (toggle mute).
+    // On a dial the touch-hold slot defaults to the tap's default (toggle mute).
     let (press, long_press, touch_tap, touch_hold) = match controller {
         Controller::Keypad => (OpKind::ToggleMute, OpKind::None, OpKind::None, OpKind::None),
         Controller::Encoder => (

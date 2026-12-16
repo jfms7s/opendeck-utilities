@@ -435,8 +435,8 @@ mod tests {
         );
     }
 
-    /// Adversarial review: the repeated 01:30 of a fall-back night must be
-    /// read the same way every time (America/New_York, 2026-11-01).
+    /// The repeated 01:30 of a fall-back night must be read the same way
+    /// every time (America/New_York, 2026-11-01).
     #[test]
     fn the_system_clock_handles_a_repeated_hour() {
         if !std::path::Path::new("/usr/share/zoneinfo/America/New_York").exists() {

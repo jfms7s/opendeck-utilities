@@ -44,8 +44,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use ui::{OpenDeckUi, Ui};
 
-// Two workers are plenty for a handful of controls (performance review);
-// nothing here blocks a worker for long.
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> OpenActionResult<()> {
     simplelog::SimpleLogger::init(log::LevelFilter::Info, simplelog::Config::default())

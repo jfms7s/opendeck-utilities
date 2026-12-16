@@ -1,7 +1,5 @@
 //! Shared pieces for generated key images: the dark card, text colours and
-//! text drawn *inside* the SVG. Text is baked into the image rather than
-//! sent as the key's native title so size, weight and contrast stay under
-//! our control whatever title settings the key has.
+//! text drawn *inside* the SVG.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;

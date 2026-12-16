@@ -306,8 +306,8 @@ mod tests {
         used.load(Ordering::SeqCst)
     }
 
-    /// The e3ec46b route: a command that exits 0 delivered the event, so the
-    /// websocket (which stock OpenDeck drops) must not be used.
+    /// A command that exits 0 delivered the event, so the websocket (which
+    /// stock OpenDeck drops) must not be used.
     #[tokio::test]
     async fn a_successful_command_does_not_touch_the_websocket() {
         assert!(!used_websocket("/usr/bin/true").await);
