@@ -19,7 +19,7 @@ pub fn audio_backend() -> Arc<dyn AudioBackend> {
     #[cfg(target_os = "macos")]
     return Arc::new(crate::audio::coreaudio::CoreAudioBackend::default());
     #[cfg(not(target_os = "macos"))]
-    return Arc::new(crate::audio::pactl::PactlBackend);
+    return Arc::new(crate::audio::pactl::PactlBackend::new());
 }
 
 /// The desktop's notification inhibition: the session bus on Linux;
