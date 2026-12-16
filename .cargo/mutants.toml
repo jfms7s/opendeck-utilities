@@ -26,11 +26,4 @@ exclude_re = [
   # other platforms, and the non-Linux fswatch modules (kqueue and polling).
   '^src/platform\.rs:(61|71|80):',
   '^src/opendeck_state\.rs:(394|514|515|516|517|545|555|564|568|569|577|593|603|617|621|632):',
-  # Temporary, not equivalent mutants: the pactl name guard (is_safe_name,
-  # check, check_node; 9 mutants). 6 of them let a name through, and
-  # audio::pactl::tests::unsafe_names_never_reach_pactl then runs the real
-  # `pactl` (PactlBackend has no command seam). Tests must not reach the
-  # system's audio. The pure test names_starting_with_dash_are_refused still
-  # pins is_safe_name. Remove this once PactlBackend has a seam for that test.
-  '^src/audio/pactl/mod\.rs:\d+:\d+: .*(is_safe_name|replace check(_node)? -> )',
 ]

@@ -211,10 +211,19 @@ fn parent_death_hook() -> impl FnMut() -> std::io::Result<()> + Send + Sync + 's
     }
 }
 
-pub struct PactlBackend;
+/// How a `pactl` invocation is run: the seam that lets tests feed
+/// `PactlBackend` output without reaching the system's audio.
+#[async_trait]
+trait RunPactl: Send + Sync {
+    async fn run(&self, args: &[String]) -> Result<String, BackendError>;
+}
 
-impl PactlBackend {
-    async fn run(args: &[String]) -> Result<String, BackendError> {
+/// Runs the real `pactl` (or the host's, under a Flatpak).
+struct SystemPactl;
+
+#[async_trait]
+impl RunPactl for SystemPactl {
+    async fn run(&self, args: &[String]) -> Result<String, BackendError> {
         let output = tokio::time::timeout(
             COMMAND_TIMEOUT,
             pactl_command().args(args).kill_on_drop(true).output(),
@@ -224,11 +233,33 @@ impl PactlBackend {
         .map_err(spawn_error)?;
         stdout_of(args, &output)
     }
+}
 
-    async fn json(what: &[&str]) -> Result<String, BackendError> {
+pub struct PactlBackend {
+    runner: Box<dyn RunPactl>,
+}
+
+impl PactlBackend {
+    pub fn new() -> Self {
+        Self {
+            runner: Box::new(SystemPactl),
+        }
+    }
+
+    async fn run(&self, args: &[String]) -> Result<String, BackendError> {
+        self.runner.run(args).await
+    }
+
+    async fn json(&self, what: &[&str]) -> Result<String, BackendError> {
         let mut args = vec!["-f".to_string(), "json".to_string()];
         args.extend(what.iter().map(|s| s.to_string()));
-        Self::run(&args).await
+        self.run(&args).await
+    }
+}
+
+impl Default for PactlBackend {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -236,11 +267,11 @@ impl PactlBackend {
 impl AudioBackend for PactlBackend {
     async fn snapshot(&self) -> Result<Snapshot, BackendError> {
         let (info, sinks, sources, inputs, outputs) = tokio::join!(
-            Self::json(&["info"]),
-            Self::json(&["list", "sinks"]),
-            Self::json(&["list", "sources"]),
-            Self::json(&["list", "sink-inputs"]),
-            Self::json(&["list", "source-outputs"]),
+            self.json(&["info"]),
+            self.json(&["list", "sinks"]),
+            self.json(&["list", "sources"]),
+            self.json(&["list", "sink-inputs"]),
+            self.json(&["list", "source-outputs"]),
         );
         // Streams only matter to App controls; failing to list them must
         // not blank every device control too.
@@ -254,22 +285,22 @@ impl AudioBackend for PactlBackend {
 
     async fn set_volume(&self, node: &Node, percent: u16) -> Result<(), BackendError> {
         check_node(node)?;
-        Self::run(&volume_args(node, percent)).await.map(|_| ())
+        self.run(&volume_args(node, percent)).await.map(|_| ())
     }
 
     async fn set_mute(&self, node: &Node, mute: Mute) -> Result<(), BackendError> {
         check_node(node)?;
-        Self::run(&mute_args(node, mute)).await.map(|_| ())
+        self.run(&mute_args(node, mute)).await.map(|_| ())
     }
 
     async fn set_default(&self, kind: DeviceKind, name: &str) -> Result<(), BackendError> {
         check(name)?;
-        Self::run(&default_args(kind, name)).await.map(|_| ())
+        self.run(&default_args(kind, name)).await.map(|_| ())
     }
 
     async fn move_stream(&self, stream: u32, sink: &str) -> Result<(), BackendError> {
         check(sink)?;
-        Self::run(&move_args(stream, sink)).await.map(|_| ())
+        self.run(&move_args(stream, sink)).await.map(|_| ())
     }
 
     fn subscribe(&self, tx: watch::Sender<u64>) {
@@ -468,20 +499,71 @@ mod tests {
         assert!(is_safe_name("alsa_output.usb-Razer-00.analog-stereo"));
     }
 
+    /// Records the arguments of every `pactl` call and prints nothing.
+    #[derive(Clone, Default)]
+    struct Recorder(std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>);
+
+    #[async_trait]
+    impl RunPactl for Recorder {
+        async fn run(&self, args: &[String]) -> Result<String, BackendError> {
+            self.0.lock().unwrap().push(args.to_vec());
+            Ok(String::new())
+        }
+    }
+
+    fn recording_backend() -> (PactlBackend, Recorder) {
+        let recorder = Recorder::default();
+        let backend = PactlBackend {
+            runner: Box::new(recorder.clone()),
+        };
+        (backend, recorder)
+    }
+
     #[tokio::test]
     async fn unsafe_names_never_reach_pactl() {
-        let err = PactlBackend
+        let (backend, recorder) = recording_backend();
+        let err = backend
             .set_default(DeviceKind::Output, "-h")
             .await
             .unwrap_err();
         assert!(matches!(err, BackendError::UnsafeName(_)), "{err:?}");
-        let err = PactlBackend
+        let err = backend
             .set_volume(&Node::Sink("--x".into()), 5)
             .await
             .unwrap_err();
         assert!(matches!(err, BackendError::UnsafeName(_)), "{err:?}");
-        let err = PactlBackend.move_stream(1, "-s").await.unwrap_err();
+        let err = backend
+            .set_mute(&Node::Source("-m".into()), Mute::On)
+            .await
+            .unwrap_err();
         assert!(matches!(err, BackendError::UnsafeName(_)), "{err:?}");
+        let err = backend.move_stream(1, "-s").await.unwrap_err();
+        assert!(matches!(err, BackendError::UnsafeName(_)), "{err:?}");
+        assert!(recorder.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn safe_names_reach_pactl() {
+        let (backend, recorder) = recording_backend();
+        backend.set_default(DeviceKind::Output, "s").await.unwrap();
+        backend
+            .set_volume(&Node::Sink("s".into()), 5)
+            .await
+            .unwrap();
+        backend
+            .set_mute(&Node::SinkInput(3), Mute::Off)
+            .await
+            .unwrap();
+        backend.move_stream(1, "s").await.unwrap();
+        assert_eq!(
+            *recorder.0.lock().unwrap(),
+            vec![
+                v(&["set-default-sink", "s"]),
+                v(&["set-sink-volume", "s", "5%"]),
+                v(&["set-sink-input-mute", "3", "0"]),
+                v(&["move-sink-input", "1", "s"]),
+            ]
+        );
     }
 
     #[test]
