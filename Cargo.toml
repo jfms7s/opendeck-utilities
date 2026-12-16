@@ -21,8 +21,7 @@ base64 = "0.23"
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# D-Bus (session bus) for the Do Not Disturb key; Linux only. The same
-# zbus line as opendeck-power-profile, which is being merged in.
+# D-Bus (session bus) for the Do Not Disturb key.
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 futures-util = "0.3"
 

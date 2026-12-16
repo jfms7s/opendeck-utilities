@@ -529,7 +529,7 @@ mod tests {
         assert_eq!(r.ui.alerts(), 1);
     }
 
-    /// Security review: unchecked ids never reach `opendeck --process-message`.
+    /// Unchecked ids never reach `opendeck --process-message`.
     #[tokio::test(start_paused = true)]
     async fn unsafe_devices_and_unknown_profiles_are_never_sent() {
         let r = rig(true);
@@ -655,8 +655,7 @@ mod tests {
         assert_eq!(r.host.sent()[0]["profile"], "claude");
     }
 
-    /// Code-quality review: a highlight from the old device must not be
-    /// committed to a new one.
+    /// A highlight from the old device must not be committed to a new one.
     #[tokio::test(start_paused = true)]
     async fn changing_settings_drops_the_highlight() {
         let r = rig(true);
@@ -667,7 +666,7 @@ mod tests {
         assert!(r.host.sent().is_empty());
     }
 
-    /// QA mutation M20: a dial that disappears forgets its highlight, so it
+    /// A dial that disappears forgets its highlight, so it
     /// does not come back showing a stale "press to switch".
     #[tokio::test(start_paused = true)]
     async fn a_dial_that_disappears_forgets_its_highlight() {

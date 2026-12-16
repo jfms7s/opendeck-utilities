@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
-/// The dial has no settings (ruling 4: no pinned player).
+/// The dial has no settings (it follows the playing player).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MediaSettings {}
 

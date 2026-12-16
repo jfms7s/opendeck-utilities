@@ -38,7 +38,7 @@ pub fn view(inhibition: Inhibition, ours: bool) -> DndView {
         Inhibition::Unknown => (false, "Unavailable", "no notification server"),
         Inhibition::Off => (false, "Off", "press to silence"),
         Inhibition::On if ours => (true, "On", "press to resume"),
-        // Someone else's inhibition: a press can't lift it (ruling 2).
+        // Someone else's inhibition: a press can't lift it.
         Inhibition::On => (true, "On", "by desktop"),
     };
     DndView {
@@ -79,7 +79,7 @@ mod tests {
         assert_eq!(v.hint, "press to resume");
     }
 
-    /// Ruling 2 (a): DND from elsewhere shows "On" and a press refuses.
+    /// DND from elsewhere shows "On" and a press refuses.
     #[test]
     fn inhibited_by_someone_else_shows_on_and_refuses() {
         assert_eq!(press(Inhibition::On, false), Press::Refuse);
