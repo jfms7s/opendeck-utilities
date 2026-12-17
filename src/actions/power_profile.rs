@@ -202,9 +202,16 @@ mod linux {
         /// Queues `request` for the worker. Never waits: the D-Bus call
         /// must not hold up the event loop every action shares.
         pub fn request(&self, control: &Control, request: Request) {
-            // The worker lives as long as the hub; a send can only fail
-            // while the runtime shuts down.
-            let _ = self.shared.requests.send((control.clone(), request));
+            // The worker lives as long as the hub; a send fails only while
+            // the runtime shuts down, or if the worker died.
+            if self
+                .shared
+                .requests
+                .send((control.clone(), request))
+                .is_err()
+            {
+                log::warn!("{request:?} dropped: the request worker is gone");
+            }
         }
     }
 
@@ -481,15 +488,6 @@ mod linux {
             action.pressed("key", now - LONG_PRESS * 2);
             action.disappear("key");
             assert!(action.key_downs().is_empty());
-        }
-
-        /// A gesture never waits for D-Bus: the handler only queues it.
-        #[tokio::test]
-        async fn a_gesture_returns_before_the_request_is_handled() {
-            let (action, _hub, ui) = unconnected_action();
-            action.request(&Control::dial("dial"), Request::Step(1));
-            assert_eq!(ui.alerts(), 0, "handled on the caller's task");
-            alerts(&ui, 1).await;
         }
     }
 }

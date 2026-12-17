@@ -105,20 +105,26 @@ impl OpenDeckUi {
 
 async fn send(instance: &Instance, frame: Frame, first: bool) -> OpenActionResult<()> {
     match frame {
-        Frame::Image(image) => {
-            // Text is baked into the image; clear the native title once
-            // per appearance so OpenDeck doesn't paint a second copy.
-            if first && let Err(e) = instance.set_title(Some(String::new()), None).await {
-                log::warn!("set_title failed: {e}");
-            }
-            instance.set_image(Some(image), None).await
-        }
-        Frame::Titled(image, title) => {
-            instance.set_image(Some(image), None).await?;
-            instance.set_title(Some(title), None).await
-        }
+        Frame::Image(image) => send_image(instance, image, first).await,
+        Frame::Titled(image, title) => send_titled(instance, image, title).await,
         Frame::Feedback(payload) => instance.set_feedback(&payload).await,
     }
+}
+
+/// A key image with its text baked in: the native title is cleared once
+/// per appearance so OpenDeck doesn't paint a second copy.
+async fn send_image(instance: &Instance, image: String, first: bool) -> OpenActionResult<()> {
+    if first && let Err(e) = instance.set_title(Some(String::new()), None).await {
+        log::warn!("set_title failed: {e}");
+    }
+    instance.set_image(Some(image), None).await
+}
+
+/// A key image with the native title OpenDeck paints over it; the title is
+/// not attempted once the image failed.
+async fn send_titled(instance: &Instance, image: String, title: String) -> OpenActionResult<()> {
+    instance.set_image(Some(image), None).await?;
+    instance.set_title(Some(title), None).await
 }
 
 #[async_trait]
