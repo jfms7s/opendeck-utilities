@@ -3,7 +3,7 @@
 use crate::test_bus::PrivateBus;
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use zbus::names::InterfaceName;
 use zbus::object_server::SignalEmitter;
@@ -22,6 +22,10 @@ pub struct PlayerState {
     pub calls: Mutex<Vec<String>>,
     /// Reads of `Position` (so `GetAll`) never answer: a hung player.
     pub hang: AtomicBool,
+    /// Hung `Position` reads that have started / have returned (after the
+    /// hang), so a test can tell a call is still stuck.
+    pub hangs_started: AtomicUsize,
+    pub hangs_finished: AtomicUsize,
     conn: OnceLock<Connection>,
 }
 
@@ -119,7 +123,9 @@ impl FakePlayer {
     #[zbus(property(emits_changed_signal = "false"))]
     async fn position(&self) -> i64 {
         if self.0.hang.load(Ordering::SeqCst) {
+            self.0.hangs_started.fetch_add(1, Ordering::SeqCst);
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            self.0.hangs_finished.fetch_add(1, Ordering::SeqCst);
         }
         *self.0.position.lock().unwrap()
     }
@@ -141,6 +147,8 @@ pub async fn serve_player(bus: &PrivateBus, name: &str) -> Arc<PlayerState> {
         length: 200_000_000,
         calls: Mutex::default(),
         hang: AtomicBool::new(false),
+        hangs_started: AtomicUsize::new(0),
+        hangs_finished: AtomicUsize::new(0),
         conn: OnceLock::new(),
     });
     let conn = zbus::connection::Builder::address(bus.address.as_str())

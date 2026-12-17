@@ -4,6 +4,7 @@ use super::fake_player::serve_player;
 use super::mpris::MprisMedia;
 use super::{MediaPort, Players, Status, pick, view};
 use crate::test_bus::PrivateBus;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -115,17 +116,17 @@ async fn a_hung_player_neither_vanishes_nor_stalls_the_others() {
         |p| matches!(p, Players::Listed(ps) if ps.len() == 2),
     )
     .await;
-    stuck.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+    stuck.hang.store(true, Ordering::SeqCst);
     *fine.title.lock().unwrap() = "Retitled".into();
     fine.announce().await;
-    let started = std::time::Instant::now();
     until(&mut rx, "saw b's change", |p| {
         matches!(p, Players::Listed(ps) if ps.len() == 2 && ps[1].title == "Retitled" && ps[0].title == "Song")
     })
     .await;
-    assert!(
-        started.elapsed() < Duration::from_secs(4),
-        "took {:?}",
-        started.elapsed()
-    );
+    // Ordering, not a stopwatch: b's change arrived while a's read was
+    // still stuck inside the player (started, never returned).
+    let started = stuck.hangs_started.load(Ordering::SeqCst);
+    let finished = stuck.hangs_finished.load(Ordering::SeqCst);
+    assert!(started >= 1, "a's read never reached the player");
+    assert_eq!(finished, 0, "a's hung read had already returned");
 }
