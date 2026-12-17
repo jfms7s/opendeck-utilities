@@ -1,7 +1,8 @@
 //! The plugin's state hub: owns the D-Bus client, what the plugin knows about
 //! the active profile, and the watch loop that keeps it in sync. Which
-//! instances are on screen is the renderer's business (`instances.rs`).
-//! `action.rs` only translates OpenDeck events into calls on this.
+//! instances are on screen is the renderer's business; it and the action
+//! that translates OpenDeck events into calls on this live in
+//! `crate::actions::power_profile`.
 //!
 //! The watch loop is the only thing that renders a profile change, whether
 //! the change came from this plugin or from outside, so the two can never
@@ -115,8 +116,9 @@ impl View {
     }
 
     /// Forgets the newest request if it is `target`, whose Set failed.
-    /// Requests never overlap (openaction runs handlers one at a time), so
-    /// the failing one is the newest unless a confirmation already dropped it.
+    /// Requests never overlap (the action's request worker runs them one at
+    /// a time), so the failing one is the newest unless a confirmation
+    /// already dropped it.
     fn failed(&mut self, target: Profile) {
         if self.in_flight.back().is_some_and(|(p, _)| *p == target) {
             self.in_flight.pop_back();
