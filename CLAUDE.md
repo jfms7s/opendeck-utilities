@@ -1,11 +1,12 @@
 # CLAUDE.md
 
 OpenDeck plugin (`com.jfms7s.utilities`, Rust on the `openaction` crate; Linux
-x86_64 and Apple Silicon macOS) with six actions: Audio (`pactl` on Linux,
+x86_64 and Apple Silicon macOS) with seven actions: Audio (`pactl` on Linux,
 CoreAudio on macOS), Device Brightness and Switch Profile (`opendeck
---process-message`), Do Not Disturb and Media (session D-Bus, Linux only), and
+--process-message`), Do Not Disturb and Media (session D-Bus, Linux only),
 Window Layout (sets KWin's tile columns by running a KWin script over the session
-D-Bus; Linux with KDE Plasma 6 only).
+D-Bus; Linux with KDE Plasma 6 only), and Power Profile (power-profiles-daemon or
+tuned-ppd on the system D-Bus, Linux only; ported from opendeck-power-profile).
 Design docs, plans, reviews and issue write-ups live in the Obsidian vault at
 `~/git/obsidian-vault/personal/projects/opendeck-utilities/`, not in this repo.
 
@@ -39,6 +40,14 @@ TMPDIR=~/.cache/mutation-tmp CARGO_BUILD_JOBS=2 cargo mutants -j 2   # mutation 
   All D-Bus code and `zbus` are `cfg(target_os = "linux")`. Their tests run a
   private `dbus-daemon` (`src/test_bus.rs`, fakes next to each adapter), never
   the real bus.
+- `src/power/` (Power Profile, Linux only) is a package: `dbus.rs` is the only code
+  that talks to `org.freedesktop.UPower.PowerProfiles` on the system bus, every call
+  bounded by the connection's method timeout; `hub.rs` owns the client and the watch
+  loop, the only thing that renders a profile change. Gestures reach the hub through
+  the action's request queue (`src/actions/power_profile.rs`), one at a time and never
+  awaited on the event loop. Its tests use the fake provider (`src/power/test_support.rs`)
+  on the private bus, never the system bus. Off Linux the action is a stub that shows
+  "Linux only".
 - `src/kwin/scripting.rs` (Window Layout) is the only code that talks to
   `org.kde.KWin`. The script it runs is only `src/kwin/layout.js` plus a `CONFIG`
   line serialised from the `Layout`/`Mode` tables in `src/layout.rs`

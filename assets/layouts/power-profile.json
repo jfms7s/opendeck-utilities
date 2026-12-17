@@ -1,0 +1,39 @@
+{
+	"$schema": "https://schemas.elgato.com/streamdeck/plugins/layout.json",
+	"id": "com.jfms7s.utilities.power-profile-layout",
+	"items": [
+		{
+			"key": "name",
+			"type": "text",
+			"rect": [0, 6, 200, 22],
+			"alignment": "center",
+			"color": "white",
+			"value": "--",
+			"font": { "size": 16, "weight": 600 }
+		},
+		{
+			"key": "left",
+			"type": "pixmap",
+			"rect": [22, 46, 32, 32]
+		},
+		{
+			"key": "gauge",
+			"type": "pixmap",
+			"rect": [74, 30, 52, 52]
+		},
+		{
+			"key": "right",
+			"type": "pixmap",
+			"rect": [146, 46, 32, 32]
+		},
+		{
+			"key": "status",
+			"type": "text",
+			"rect": [0, 82, 200, 16],
+			"alignment": "center",
+			"color": "#9ca3af",
+			"value": "",
+			"font": { "size": 11, "weight": 500 }
+		}
+	]
+}

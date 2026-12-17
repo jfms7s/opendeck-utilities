@@ -9,6 +9,7 @@ pub mod brightness;
 pub mod dnd;
 pub mod layout;
 pub mod media;
+pub mod power_profile;
 pub mod profile;
 
 use crate::controller::Controller;
@@ -138,6 +139,7 @@ mod tests {
             <dnd::DndAction as Action>::UUID,
             <layout::LayoutAction as Action>::UUID,
             <media::MediaAction as Action>::UUID,
+            <power_profile::PowerProfileAction as Action>::UUID,
             <profile::ProfileAction as Action>::UUID,
         ];
         registered.sort();

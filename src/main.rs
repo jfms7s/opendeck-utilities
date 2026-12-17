@@ -15,6 +15,8 @@ mod notifications;
 mod opendeck_state;
 mod pending;
 mod platform;
+#[cfg(target_os = "linux")]
+mod power;
 mod profile;
 mod render;
 mod schedule;
@@ -31,6 +33,7 @@ use actions::brightness::GlobalSettingsStore;
 use actions::dnd::DndAction;
 use actions::layout::LayoutAction;
 use actions::media::MediaAction;
+use actions::power_profile::PowerProfileAction;
 use actions::profile::ProfileAction;
 use async_trait::async_trait;
 use host::{Host, OpenDeckHost};
@@ -77,7 +80,8 @@ async fn main() -> OpenActionResult<()> {
     .await;
     register_action(DndAction::start(platform::notifications(), ui.clone())).await;
     register_action(MediaAction::start(platform::media(), ui.clone())).await;
-    register_action(LayoutAction::start(platform::kwin(), ui)).await;
+    register_action(LayoutAction::start(platform::kwin(), ui.clone())).await;
+    register_action(PowerProfileAction::start(ui)).await;
 
     let result = tokio::select! {
         result = run(std::env::args().collect()) => result,

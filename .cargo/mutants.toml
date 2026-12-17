@@ -12,6 +12,7 @@ exclude_globs = [
   "src/media/fake_player.rs",
   "src/kwin/fake_kwin.rs",
   "src/notifications/fake_server.rs",
+  "src/power/test_support.rs",
 ]
 exclude_re = [
   # main only wires the actions together and calls openaction::run; plugin_ready
@@ -19,6 +20,10 @@ exclude_re = [
   # main.rs stays mutated.
   ": replace main -> ",
   "GlobalEvents>::plugin_ready ",
+  # The Power Profile action's production wiring, like main's: the cooling
+  # and temperature tasks and the system-bus connector, untested by design.
+  '^src/power/mod\.rs:.*replace (start|system_bus) -> ',
+  "replace PowerProfileAction::start -> ",
   # The "Linux only" ports for other platforms (cfg(not(target_os = "linux"))).
   "Port for Unsupported>::",
   # More code Linux doesn't compile. These are line numbers, so check them with
