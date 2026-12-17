@@ -52,6 +52,15 @@ actions for keys and dials:
   alert only when KWin can't be reached or won't load or run the script; a problem
   inside KWin (see [How window layouts work](#how-window-layouts-work)) is only
   logged. On macOS it shows "Linux only".
+- **Power Profile** (dials and keys, Linux only) - steps the system power profile
+  (Power Saver, Balanced, Performance) through power-profiles-daemon or tuned-ppd,
+  and shows the active one live, whoever changed it. A dial steps one profile per
+  detent (no wraparound) and resets to Balanced on press; a key cycles on press and
+  resets to Balanced on a ½ s hold. The strip also says who holds the profile, why
+  performance is limited, or the CPU temperature, and the fans follow the profile
+  when OpenLinkHub runs. See [How the Power Profile action works](#how-the-power-profile-action-works).
+  It moved here from the separate OpenDeck Power Profile plugin: a dial or key placed
+  with that plugin has to be placed again. On macOS it shows "Linux only".
 
 ## Requirements
 
@@ -72,6 +81,12 @@ actions for keys and dials:
   `$XDG_RUNTIME_DIR` set; nothing else to install. Not expected to work from the
   Flatpak OpenDeck (untested): KWin, outside the sandbox, has to read the script
   file the plugin writes under `$XDG_RUNTIME_DIR`.
+
+- Power Profile: a provider of the `PowerProfiles` interface on the system bus
+  (`org.freedesktop.UPower.PowerProfiles`, exported by tuned-ppd and by
+  power-profiles-daemon 0.20 and later). Optional: `/sys/class/hwmon` with a
+  `k10temp`, `zenpower` or `coretemp` sensor for the temperature, and
+  [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub) for the fans.
 
 **macOS** (Apple Silicon):
 
@@ -131,6 +146,52 @@ back in a tile, is only written to KWin's log (`journalctl --user`, lines
 starting `opendeck-utilities layout:`); the key does not signal it. If the
 layout change fails part way, the script still puts each window that was tiled
 back in a tile, and logs any it couldn't.
+
+## How the Power Profile action works
+
+It talks to whatever provides the `PowerProfiles` D-Bus interface on the system bus:
+[power-profiles-daemon](https://gitlab.freedesktop.org/upower/power-profiles-daemon) or
+[tuned-ppd](https://github.com/redhat-performance/tuned) (Fedora's default, which maps the
+three profiles onto TuneD profiles).
+
+On a dial:
+
+- **Rotate** to step one profile at a time (Power Saver -> Balanced -> Performance),
+  clamped at both ends. Each rotation event is one step: separate detents are never lost,
+  even when you turn faster than the provider confirms the previous one, but a fast spin
+  that arrives as one multi-detent event still moves only one profile.
+- **Press** to jump straight to Balanced.
+- The dial stops short of a profile the provider doesn't offer (power-profiles-daemon
+  leaves Performance out on hardware without a platform-profile driver); the provider's
+  list is read once per connection.
+- The touch strip shows the profile name, a gauge whose needle points at the active
+  profile, and leaf / bolt hints either side that dim when turning that way would do
+  nothing.
+- The line under the gauge says who holds the profile when an application asked the
+  provider to keep one (`Held by <app>`, `+N` when several do), else why performance is
+  limited (`Limited: lap detected` / `Limited: too hot`), else the CPU temperature (e.g.
+  `42 °C`, read every 5 seconds from `/sys/class/hwmon`, and only while a Power Profile
+  control is on screen). It is empty while the provider is unavailable.
+
+On a key:
+
+- **Press** to cycle to the next profile, wrapping around (a profile the provider doesn't
+  offer is skipped); **hold** for half a second or more, then release, to jump to Balanced.
+- The key shows the profile's glyph in its colour (leaf, gauge, bolt) with its name as the
+  title; an empty grey gauge while the profile is unknown or the provider is unavailable.
+
+Both follow changes made anywhere else (a desktop applet, `powerprofilesctl`) live: the
+plugin subscribes to the provider's change notifications. If the provider goes away the
+control shows "Unavailable" and the plugin reconnects at once, then every 5 seconds; both
+providers are D-Bus activatable, so a reconnect usually starts the provider again.
+
+**Cooling follows the profile** when OpenLinkHub runs on this machine (its API on
+`127.0.0.1:27003`): after the provider confirms a change from one profile to another, fan
+channels whose speed profile is `Quiet`, `Normal` or `Performance` switch to the matching
+one (Power Saver -> `Quiet`, Balanced -> `Normal`, Performance -> `Performance`). Other
+curves and pumps are left alone, and nothing is written when the plugin starts or
+reconnects. It is best effort: without OpenLinkHub, or if it doesn't answer within 2
+seconds, the plugin log gets one warning. Each switch is logged as `cooling sync: ...`.
 
 ## Installing
 
@@ -268,6 +329,47 @@ maintainer's project notes (kept outside this repository), which the release not
 - [ ] With KWin's D-Bus out of reach (e.g. a non-Plasma session), a press flashes
       the alert and the plugin log says why.
 
+**Power Profile** (dial and key, Linux; `<unit>` is `tuned-ppd` or
+`power-profiles-daemon`, whichever `systemctl status` finds)
+
+- [ ] Adding a Power Profile dial shows the current profile's name and a gauge whose
+      needle points at it shortly after appearing.
+- [ ] The leaf (left) icon dims at Power Saver and the bolt (right) icon dims at
+      Performance; both dim while the dial shows "Unavailable".
+- [ ] Rotating clockwise from Power Saver moves to Balanced, then Performance, and stops
+      there; counter-clockwise from Performance moves to Balanced, then Power Saver, and
+      stops there (no wraparound).
+- [ ] Two clockwise detents from Power Saver, clicked separately in quick succession, land
+      on Performance.
+- [ ] Pressing the dial from any profile jumps straight to Balanced; at Balanced it changes
+      nothing visible and adds no `[WARN]` to the plugin log.
+- [ ] A Power Profile key shows the current profile's glyph in its colour and its name;
+      pressing it cycles Power Saver -> Balanced -> Performance -> Power Saver; holding it
+      for about a second, then releasing, jumps to Balanced.
+- [ ] Changing the profile from outside updates the dial's strip and the key at once:
+      the desktop's power applet, `powerprofilesctl set performance`, or (with tuned-ppd)
+      `busctl set-property org.freedesktop.UPower.PowerProfiles
+      /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles
+      ActiveProfile s performance`.
+- [ ] A hand-made hold shows on the strip and clears. With the dial at Balanced, run
+      `python3 -c 'from gi.repository import Gio, GLib; b = Gio.bus_get_sync(Gio.BusType.SYSTEM); b.call_sync("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles", "HoldProfile", GLib.Variant("(sss)", ("performance", "smoke test", "smoke-app")), None, 0, -1, None); GLib.MainLoop().run()'`:
+      the dial moves to Performance and shows "Held by smoke-app"; Ctrl+C releases the
+      hold and the line clears.
+- [ ] With no hold active, the line under the gauge shows the CPU temperature (compare
+      `sensors`) and follows a load change (e.g. `stress-ng --cpu 0 -t 30s`) within about
+      5 seconds.
+- [ ] With OpenLinkHub running and a fan channel on `Quiet`, `Normal` or `Performance`:
+      turning the dial to Performance switches that channel to `Performance` within a
+      second (the plugin log has a `cooling sync:` line); back to Balanced switches it to
+      `Normal`. Restarting OpenDeck does not change any channel.
+- [ ] `sudo systemctl mask --runtime <unit> && sudo systemctl stop <unit>` makes the dial
+      show "Unavailable" within a second or two and keeps it there; the plugin log gains
+      two `[WARN]` lines over the next minute (provider lost, then not reachable).
+      `sudo systemctl unmask --runtime <unit> && sudo systemctl start <unit>` makes it
+      recover within about 5 seconds.
+- [ ] Turning the Power Profile dial while another action is busy (e.g. pressing a Do Not
+      Disturb key at the same moment) leaves both responsive.
+
 **Flatpak OpenDeck** (optional; run when a Flatpak OpenDeck is available, e.g. in a VM)
 
 - [ ] With the bundle unzipped into the Flatpak's plugins folder, the plugin log says
@@ -346,9 +448,11 @@ TMPDIR=~/.cache/mutation-tmp CARGO_BUILD_JOBS=2 cargo mutants -j 2
     (`src/audio/coreaudio/backend.rs`), the "Linux only" `Unsupported` ports, and the
     macOS and fallback versions of `parent_exe` and of the config-file watcher;
   - test support that only builds under `cfg(all(test, target_os = "linux"))`: the
-    private bus (`src/test_bus.rs`), the D-Bus fakes and the `dbus_tests.rs` modules;
+    private bus (`src/test_bus.rs`), the D-Bus fakes (and `src/power/test_support.rs`)
+    and the `dbus_tests.rs` modules;
   - `main` and `GlobalEvents::plugin_ready`, which no test can reach without a running
-    OpenDeck. The rest of `main.rs` stays in;
+    OpenDeck, and the Power Profile action's production wiring (`power::start`, the
+    system-bus connector, `PowerProfileAction::start`). The rest of `main.rs` stays in;
   - for now, the `pactl` name guard (`is_safe_name`, `check`, `check_node`): its
     mutants that let a name through make `unsafe_names_never_reach_pactl` run the
     system's real `pactl`, and tests never touch the system's audio. A pure test still

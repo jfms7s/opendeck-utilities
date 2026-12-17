@@ -8,6 +8,7 @@ pub mod icons;
 pub mod layout;
 pub mod level;
 pub mod media;
+pub mod power;
 pub mod profile;
 pub mod text;
 pub mod tile;

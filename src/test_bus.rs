@@ -19,7 +19,7 @@ pub struct PrivateBus {
     /// the bus.
     watchdog: Child,
     /// Removed on drop, after the daemon is gone.
-    _dir: TempDir,
+    dir: TempDir,
     pub address: String,
 }
 
@@ -71,9 +71,16 @@ impl PrivateBus {
         Self {
             child,
             watchdog,
-            _dir: dir,
+            dir,
             address: address.trim().to_string(),
         }
+    }
+}
+
+impl PrivateBus {
+    /// The directory the bus lives in (its config and socket).
+    pub fn dir(&self) -> &Path {
+        self.dir.path()
     }
 }
 

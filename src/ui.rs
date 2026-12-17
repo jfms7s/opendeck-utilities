@@ -9,6 +9,7 @@ use crate::render::dnd::{self, DndView};
 use crate::render::layout::{self, LayoutView};
 use crate::render::level::{self, LevelView};
 use crate::render::media::{self, NowPlayingView};
+use crate::render::power::PowerFrame;
 use crate::render::profile::{self, ProfileView};
 use async_trait::async_trait;
 use dashmap::DashMap;
@@ -27,6 +28,9 @@ pub trait Ui: Send + Sync {
     async fn show_layout(&self, control: &Control, view: &LayoutView);
     /// A dial only (the action has no key tile).
     async fn show_media(&self, control: &Control, view: &NowPlayingView);
+    /// Power Profile frames are drawn by the action (`crate::power::format`),
+    /// so this only sends them.
+    async fn show_power(&self, control: &Control, frame: &PowerFrame);
     async fn alert(&self, id: &str);
     async fn send_to_pi(&self, id: &str, payload: Value);
     /// The instance (re)appeared or disappeared: its next frame must be sent
@@ -37,6 +41,8 @@ pub trait Ui: Send + Sync {
 /// What one instance is shown: a key image or a touch-strip payload.
 enum Frame {
     Image(String),
+    /// A key image with a native title painted over it.
+    Titled(String, String),
     Feedback(Value),
 }
 
@@ -45,6 +51,7 @@ impl Frame {
         let mut h = DefaultHasher::new();
         match self {
             Frame::Image(s) => s.hash(&mut h),
+            Frame::Titled(image, title) => (image, title).hash(&mut h),
             Frame::Feedback(v) => v.to_string().hash(&mut h),
         }
         h.finish()
@@ -106,6 +113,10 @@ async fn send(instance: &Instance, frame: Frame, first: bool) -> OpenActionResul
             }
             instance.set_image(Some(image), None).await
         }
+        Frame::Titled(image, title) => {
+            instance.set_image(Some(image), None).await?;
+            instance.set_title(Some(title), None).await
+        }
         Frame::Feedback(payload) => instance.set_feedback(&payload).await,
     }
 }
@@ -141,6 +152,14 @@ impl Ui for OpenDeckUi {
     async fn show_media(&self, control: &Control, view: &NowPlayingView) {
         self.show(control, Frame::Feedback(media::strip_feedback(view)))
             .await;
+    }
+
+    async fn show_power(&self, control: &Control, frame: &PowerFrame) {
+        let frame = match frame.clone() {
+            PowerFrame::Key { image, title } => Frame::Titled(image, title),
+            PowerFrame::Strip(payload) => Frame::Feedback(payload),
+        };
+        self.show(control, frame).await;
     }
 
     async fn alert(&self, id: &str) {
@@ -222,6 +241,12 @@ pub mod fake {
                 control.id, view.title, view.artist, view.progress
             ));
         }
+        async fn show_power(&self, control: &Control, frame: &PowerFrame) {
+            self.push(match frame {
+                PowerFrame::Key { title, .. } => format!("power {} key {title}", control.id),
+                PowerFrame::Strip(payload) => format!("power {} strip {payload}", control.id),
+            });
+        }
         async fn alert(&self, id: &str) {
             self.push(format!("alert {id}"));
         }
@@ -246,6 +271,17 @@ mod tests {
         let c = Frame::Feedback(serde_json::json!({"value": "50%"}));
         assert_eq!(a.digest(), b.digest());
         assert_ne!(a.digest(), c.digest());
+    }
+
+    #[test]
+    fn a_titled_key_frame_changes_with_its_title() {
+        let a = Frame::Titled("img".into(), "Balanced".into());
+        let b = Frame::Titled("img".into(), "Performance".into());
+        assert_ne!(a.digest(), b.digest());
+        assert_eq!(
+            a.digest(),
+            Frame::Titled("img".into(), "Balanced".into()).digest()
+        );
     }
 
     #[test]
@@ -286,6 +322,10 @@ mod tests {
         ui.show_layout(&key, &layout).await;
         let media = crate::media::view(&crate::media::Players::Unknown, None);
         ui.show_media(&dial, &media).await;
+        for c in [&key, &dial] {
+            ui.show_power(c, &crate::render::power::linux_only(c.controller))
+                .await;
+        }
         ui.alert("k").await;
         ui.send_to_pi("k", serde_json::json!({ "event": "x" }))
             .await;

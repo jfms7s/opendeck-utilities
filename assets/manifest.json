@@ -60,6 +60,15 @@
 			"Encoder": { "layout": "layouts/now-playing.json" }
 		},
 		{
+			"UUID": "com.jfms7s.utilities.power-profile",
+			"Name": "Power Profile",
+			"Icon": "icons/powerProfile",
+			"Tooltip": "Switch the system power profile: turn the dial to step, press it to reset to Balanced; or press a key to cycle, hold it to reset to Balanced (Linux only)",
+			"Controllers": ["Encoder", "Keypad"],
+			"States": [{ "Image": "icons/powerProfileKey" }],
+			"Encoder": { "layout": "layouts/power-profile.json" }
+		},
+		{
 			"UUID": "com.jfms7s.utilities.profile",
 			"Name": "Switch Profile",
 			"Icon": "icons/profile",
