@@ -330,6 +330,28 @@ mod tests {
         assert_eq!(seek_offset(-3), -15_000_000);
     }
 
+    /// A player that isn't playing reads as its state alone when it has no
+    /// artist; a zero length is no progress (not NaN).
+    #[test]
+    fn a_silent_player_reads_as_its_state_and_a_zero_length_has_no_progress() {
+        for (status, line) in [
+            (Status::Paused, "paused"),
+            (Status::Stopped, "stopped"),
+            (Status::Playing, ""),
+        ] {
+            let p = Player {
+                status,
+                title: "Song".into(),
+                length: Some(Duration::ZERO),
+                position: Duration::from_secs(5),
+                ..player("org.mpris.MediaPlayer2.x", status)
+            };
+            let v = view(&Players::Listed(vec![p.clone()]), Some(&p));
+            assert_eq!(v.artist, line, "{status:?}");
+            assert_eq!(v.progress, 0.0, "{status:?}");
+        }
+    }
+
     #[test]
     fn unknown_statuses_are_stopped() {
         assert_eq!(Status::parse("Playing"), Status::Playing);

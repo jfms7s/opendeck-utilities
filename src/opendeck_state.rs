@@ -998,4 +998,17 @@ mod tests {
         assert!(no_config_dir(true).contains("~/Library/Application Support/opendeck"));
         assert!(no_config_dir(false).contains("~/.config/opendeck"));
     }
+
+    /// Faster than `FALLBACK_POLL`, so only the file events (the reader
+    /// thread reading inotify and waking the watcher) can have seen it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_write_is_seen_before_the_fallback_poll_would_look() {
+        let (tmp, s) = fixture();
+        let mut rx = spawn_watcher(s);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        fs::write(tmp.path().join("settings.json"), r#"{"brightness": 70}"#).unwrap();
+        let seen = tokio::time::timeout(FALLBACK_POLL * 3 / 4, rx.changed()).await;
+        assert!(seen.is_ok(), "a poll would take {FALLBACK_POLL:?}");
+    }
 }

@@ -466,6 +466,8 @@ mod tests {
         /// Ticks the action's OpenDeck change channel.
         deck: watch::Sender<u64>,
         action: BrightnessAction,
+        /// How many times the action has read its clock.
+        clock_reads: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     #[derive(Default)]
@@ -519,7 +521,12 @@ mod tests {
         let ui = Arc::new(FakeUi::default());
         let (deck, rx) = watch::channel(0u64);
         let began = tokio::time::Instant::now();
-        let clock = FakeZone::fixed(move || start + began.elapsed().as_secs() as i64);
+        let clock_reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reads = clock_reads.clone();
+        let clock = FakeZone::fixed(move || {
+            reads.fetch_add(1, Ordering::SeqCst);
+            start + began.elapsed().as_secs() as i64
+        });
         let store = Arc::new(FakeStore::default());
         let action = build(
             OpenDeckState::at(dir.clone()),
@@ -536,6 +543,7 @@ mod tests {
             store,
             deck,
             action,
+            clock_reads,
         }
     }
 
@@ -596,6 +604,36 @@ mod tests {
         r.action.edit_schedule(half_past).await;
         tokio::time::sleep(Duration::from_secs(30 * 60)).await;
         assert_eq!(r.host.sent(), vec![set(10), set(40)]);
+    }
+
+    /// A schedule read after start-up wakes the timer: the first read of a
+    /// stored schedule applies the current period (here the morning value)
+    /// and the next boundary still fires, with no edit on a page.
+    #[tokio::test(start_paused = true)]
+    async fn a_loaded_schedule_re_times_a_waiting_timer() {
+        let r = rig_with(Some(50), true, 22 * H + 59 * 60, BrightnessAction::start);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        r.action.load_schedule(night_and_morning()).await;
+        idle().await;
+        assert_eq!(r.host.sent(), vec![set(70)], "the current period at once");
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(r.host.sent(), vec![set(70), set(10)]);
+    }
+
+    /// With a slot due in 90 s the timer sleeps up to the recheck interval
+    /// and then the rest: the change lands on time, in a few wake-ups.
+    #[tokio::test(start_paused = true)]
+    async fn the_timer_waits_for_a_slot_without_busy_polling() {
+        let r = rig_at(Some(50), true, 22 * H + 58 * 60 + 30);
+        r.action.edit_schedule(night_and_morning()).await;
+        tokio::spawn(r.action.clone().run_schedule());
+        tokio::time::sleep(Duration::from_secs(89)).await;
+        assert!(r.host.sent().is_empty(), "not before 23:00");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        idle().await;
+        assert_eq!(r.host.sent(), vec![set(10)], "on time, not a recheck late");
+        let reads = r.clock_reads.load(Ordering::SeqCst);
+        assert!(reads < 20, "woke {reads} times for one slot");
     }
 
     /// The dial press toggles the presets, a long touch too, and a
