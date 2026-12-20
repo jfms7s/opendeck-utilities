@@ -295,7 +295,7 @@ mod tests {
         assert_eq!(parse_time("8:05"), Some(8 * 60 + 5));
         assert_eq!(parse_time("00:00"), Some(0));
         for bad in [
-            "24:00", "12:60", "", "12", "12:5", "ab:cd", "-1:00", "12:00:00",
+            "24:00", "12:60", "", "12", "12:5", "ab:cd", "-1:00", "12:00:00", "012:45", ":45",
         ] {
             assert_eq!(parse_time(bad), None, "{bad}");
         }
@@ -306,6 +306,12 @@ mod tests {
     fn stored_schedules_are_read_leniently_and_round_trip() {
         assert_eq!(Schedule::from_value(&Value::Null), Schedule::default());
         assert_eq!(Schedule::from_global(&json!({})), Schedule::default());
+        // The path every saved schedule comes through: under GLOBAL_KEY.
+        let saved = json!({ GLOBAL_KEY: [{ "time": "07:30", "value": 40 }] });
+        assert_eq!(
+            Schedule::from_global(&saved),
+            sched(Some("07:30"), 40, None, 70)
+        );
         let s = Schedule::from_value(&json!([
             { "time": "23:00", "value": 300 },
             { "time": "nope", "value": "x" }

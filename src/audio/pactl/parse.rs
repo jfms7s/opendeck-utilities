@@ -298,6 +298,26 @@ mod tests {
         );
     }
 
+    /// `stream.monitor` is a string in pipewire-pulse but may be a JSON
+    /// boolean; only a true one is a level meter.
+    #[test]
+    fn peak_detect_is_a_true_string_or_boolean() {
+        for (value, expected) in [
+            (Some(Value::from("true")), true),
+            (Some(Value::from("false")), false),
+            (Some(Value::Bool(true)), true),
+            (Some(Value::Bool(false)), false),
+            (Some(Value::from(1)), false),
+            (None, false),
+        ] {
+            let properties: HashMap<String, Value> = value
+                .into_iter()
+                .map(|v| ("stream.monitor".to_string(), v))
+                .collect();
+            assert_eq!(is_peak_detect(&properties), expected, "{properties:?}");
+        }
+    }
+
     #[test]
     fn recorders_skip_monitors_and_peak_detect_and_fall_back_to_the_binary() {
         let s = build_snapshot(

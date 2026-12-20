@@ -452,11 +452,7 @@ TMPDIR=~/.cache/mutation-tmp CARGO_BUILD_JOBS=2 cargo mutants -j 2
     and the `dbus_tests.rs` modules;
   - `main` and `GlobalEvents::plugin_ready`, which no test can reach without a running
     OpenDeck, and the Power Profile action's production wiring (`power::start`, the
-    system-bus connector, `PowerProfileAction::start`). The rest of `main.rs` stays in;
-  - for now, the `pactl` name guard (`is_safe_name`, `check`, `check_node`): its
-    mutants that let a name through make `unsafe_names_never_reach_pactl` run the
-    system's real `pactl`, and tests never touch the system's audio. A pure test still
-    pins `is_safe_name`. The exclusion goes once `PactlBackend` has a seam for that test.
+    system-bus connector, `PowerProfileAction::start`). The rest of `main.rs` stays in.
 
   Some exclusions in `.cargo/mutants.toml` are line numbers (cargo-mutants can't tell a
   `cfg` block from the code around it): after editing `src/platform.rs` or

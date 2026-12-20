@@ -309,6 +309,22 @@ mod tests {
         assert_eq!(host.sent(), vec![json!({ "value": 3 })]);
     }
 
+    /// Requests arriving every `settle / 2` keep the worker waiting, but
+    /// only up to `MAX_SETTLE` from the first one.
+    #[tokio::test(start_paused = true)]
+    async fn a_steady_stream_is_held_until_max_settle_and_no_longer() {
+        let (host, d) = settling_dispatcher();
+        for v in 0..7u8 {
+            d.submit("k", "i1", v);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Now 350 ms in: requests came every 50 ms up to 300 ms, so the
+        // settle alone never let the worker go and the cap hasn't hit.
+        assert!(host.sent().is_empty(), "still settling");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(host.sent(), vec![json!({ "value": 6 })]);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn an_overtaken_request_does_not_alert() {
         let host = FakeHost::ignoring();
